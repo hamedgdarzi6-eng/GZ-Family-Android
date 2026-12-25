@@ -27,7 +27,6 @@ public class MainActivity extends Activity {
         webView.setFocusableInTouchMode(true);
         webView.setClickable(true);
         webView.setLongClickable(true);
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(webView);
 
