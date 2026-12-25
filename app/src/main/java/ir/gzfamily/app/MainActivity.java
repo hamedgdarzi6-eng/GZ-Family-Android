@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -30,16 +29,11 @@ public class MainActivity extends Activity {
         webView.setLongClickable(true);
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setOnTouchListener((view, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_UP) {
-                view.performClick();
-            }
-            return false;
-        });
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setLoadWithOverviewMode(true);
@@ -54,15 +48,6 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 view.requestFocus(View.FOCUS_DOWN);
-                view.evaluateJavascript(
-                    "(function(){"
-                    + "document.documentElement.style.webkitTapHighlightColor='transparent';"
-                    + "document.querySelectorAll('button,a,label,input,textarea,select').forEach(function(e){"
-                    + "if(!e.classList.contains('visually-hidden')){e.style.pointerEvents='auto';e.style.touchAction='manipulation';}"
-                    + "});"
-                    + "})();",
-                    null
-                );
             }
         });
 
@@ -104,8 +89,9 @@ public class MainActivity extends Activity {
             }
         });
 
+        webView.clearCache(true);
         webView.requestFocus(View.FOCUS_DOWN);
-        webView.loadUrl("https://gz-family-site.hamedgdarzi6.workers.dev");
+        webView.loadUrl("https://gz-family-site.hamedgdarzi6.workers.dev/?nativeBuild=20261225-130000");
     }
 
     @Override
