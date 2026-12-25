@@ -4,12 +4,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.MotionEvent;
+import android.view.View;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.webkit.WebSettings;
-import android.view.View;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
@@ -20,18 +21,51 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         webView = new WebView(this);
+        webView.setBackgroundColor(0xFF080808);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.setClickable(true);
+        webView.setLongClickable(true);
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                view.performClick();
+            }
+            return false;
+        });
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setAllowFileAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
 
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.requestFocus(View.FOCUS_DOWN);
+                view.evaluateJavascript(
+                    "(function(){"
+                    + "document.documentElement.style.webkitTapHighlightColor='transparent';"
+                    + "document.querySelectorAll('button,a,label,input,textarea,select').forEach(function(e){"
+                    + "if(!e.classList.contains('visually-hidden')){e.style.pointerEvents='auto';e.style.touchAction='manipulation';}"
+                    + "});"
+                    + "})();",
+                    null
+                );
+            }
+        });
+
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(
@@ -69,7 +103,8 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        webView.requestFocus(View.FOCUS_DOWN);
         webView.loadUrl("https://gz-family-site.hamedgdarzi6.workers.dev");
     }
 
