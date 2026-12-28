@@ -164,9 +164,9 @@ public class MainActivity extends Activity {
 
     private String niceError(Exception e) {
         String s = e.getMessage() == null ? "خطای نامشخص" : e.getMessage();
-        if (s.contains("Invalid login credentials")) return "ایمیل یا رمز عبور درست نیست.";
-        if (s.contains("Email not confirmed")) return "ابتدا ایمیلت را تأیید کن.";
-        if (s.contains("already registered")) return "این ایمیل قبلاً ثبت شده است.";
+        if (s.contains("Invalid login credentials")) return "نام کاربری یا کد شخصی درست نیست.";
+        if (s.contains("Email not confirmed")) return "حساب هنوز تأیید نشده است.";
+        if (s.contains("already registered")) return "این نام کاربری قبلاً ثبت شده است.";
         if (s.contains("Invitation code was not found")) return "کد دعوت پیدا نشد.";
         if (s.contains("already a family member")) return "این حساب از قبل عضو خانواده است.";
         if (s.contains("Family approval is required")) return "عضویت باید توسط مدیر تأیید شود.";
@@ -226,36 +226,27 @@ public class MainActivity extends Activity {
         catch(Exception e) { return s; }
     }
 
-    private void signIn(String email, String password) {
+    private void signIn(String username, String password) {
         async(() -> {
-            JSONObject body = new JSONObject().put("email",email.trim()).put("password",password);
-            String raw = SupabaseApi.call("POST","/auth/v1/token?grant_type=password",body,null,null);
+            JSONObject body = new JSONObject().put("action","login")
+                    .put("username",username.trim()).put("password",password);
+            String raw = SupabaseApi.call("POST","/functions/v1/gz-family-auth",body,null,null);
             JSONObject session = new JSONObject(raw);
             saveSession(session);
             runOnUiThread(() -> loadContext());
         });
     }
 
-    private void signUp(String name, String email, String password) {
+    private void signUp(String name, String username, String password) {
         async(() -> {
-            JSONObject body = new JSONObject().put("email",email.trim()).put("password",password)
-                    .put("data",new JSONObject().put("display_name",name.trim()));
-            String raw = SupabaseApi.call("POST","/auth/v1/signup",body,null,null);
-            JSONObject result = new JSONObject(raw);
+            JSONObject body = new JSONObject().put("action","register")
+                    .put("username",username.trim()).put("password",password)
+                    .put("display_name",name.trim());
+            String raw = SupabaseApi.call("POST","/functions/v1/gz-family-auth",body,null,null);
+            JSONObject session = new JSONObject(raw);
             displayName = name.trim();
-            JSONObject user = result.optJSONObject("user");
-            if (user == null) user = result;
-            if (user.has("id")) userId = user.optString("id");
-            if (result.has("access_token")) {
-                saveSession(result);
-                runOnUiThread(() -> loadContext());
-            } else {
-                prefs.edit().putString("display_name",displayName).putString("email",email.trim()).apply();
-                runOnUiThread(() -> new AlertDialog.Builder(this)
-                        .setTitle("ثبت‌نام انجام شد")
-                        .setMessage("برای فعال‌شدن حساب، ایمیل تأیید را بررسی کن؛ سپس وارد برنامه شو.")
-                        .setPositiveButton("ورود", (d,w) -> { registerMode=false; showAuth(); }).show());
-            }
+            saveSession(session);
+            runOnUiThread(() -> loadContext());
         });
     }
 
@@ -331,7 +322,7 @@ public class MainActivity extends Activity {
         async(() -> {
             String visit = UUID.randomUUID().toString();
             JSONObject event = new JSONObject().put("family_id",familyId).put("user_id",userId)
-                    .put("visit_id",visit).put("display_name",displayName.isEmpty()?userEmail:displayName);
+                    .put("visit_id",visit).put("display_name",displayName.isEmpty()?"عضو خانواده":displayName);
             api("POST","/rest/v1/family_login_events",event,"return=minimal");
             JSONObject activity = new JSONObject().put("family_id",familyId).put("user_id",userId)
                     .put("event_type","login").put("details",new JSONObject().put("source","android_app"));
@@ -392,17 +383,17 @@ public class MainActivity extends Activity {
         LinearLayout form=column(); form.setPadding(dp(22),dp(20),dp(22),dp(22));
         form.setBackground(shape(panel,22,light?Color.rgb(224,224,230):Color.rgb(54,48,37)));
         LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2); fp.setMargins(dp(18),dp(10),dp(18),dp(12));root.addView(form,fp);
-        form.addView(text(registerMode?"ساخت حساب کاربری":"ورود به حساب",19,fg,true));gap(form,14);
+        form.addView(text(registerMode?"ساخت حساب خانوادگی":"ورود به GZ Family",19,fg,true));gap(form,14);
         EditText name = null;
         if(registerMode){name=field("نام نمایشی",InputType.TYPE_CLASS_TEXT);form.addView(name);gap(form,10);}
-        EditText email=field("ایمیل",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);form.addView(email);gap(form,10);
-        EditText pass=field("رمز عبور",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);form.addView(pass);gap(form,14);
+        EditText username=field("نام کاربری (انگلیسی)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);form.addView(username);gap(form,10);
+        EditText pass=field("کد شخصی ورود (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);form.addView(pass);gap(form,14);
         final EditText finalName=name;
-        form.addView(button(registerMode?"ایجاد حساب":"ورود",true,()->{
-            String e=email.getText().toString().trim(), p=pass.getText().toString();
-            if(e.isEmpty()||p.length()<6){toast("ایمیل و رمز عبور معتبر وارد کن.");return;}
-            if(registerMode){String n=finalName.getText().toString().trim();if(n.isEmpty()){toast("نام نمایشی را وارد کن.");return;}signUp(n,e,p);}
-            else signIn(e,p);
+        form.addView(button(registerMode?"ساخت حساب":"ورود",true,()->{
+            String u=username.getText().toString().trim().toLowerCase(Locale.US), p=pass.getText().toString();
+            if(!u.matches("[a-z0-9._-]{3,24}")||p.length()<10){toast("نام کاربری ۳ تا ۲۴ نویسه انگلیسی و کد شخصی حداقل ۱۰ نویسه باشد.");return;}
+            if(registerMode){String n=finalName.getText().toString().trim();if(n.length()<2){toast("نام نمایشی را وارد کن.");return;}signUp(n,u,p);}
+            else signIn(u,p);
         }));
         gap(form,12);
         form.addView(button(registerMode?"قبلاً حساب دارم؛ ورود":"حساب ندارم؛ ثبت‌نام",false,()->{registerMode=!registerMode;showAuth();}));
