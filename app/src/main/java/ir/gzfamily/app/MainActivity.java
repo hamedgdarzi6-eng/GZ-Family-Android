@@ -549,7 +549,7 @@ public class MainActivity extends Activity {
         TextView load=text("در حال دریافت اعضا…",12,muted,false);content.addView(load);
         async(() -> {
             String raw=api("GET","/rest/v1/family_members?select=user_id,role,member_status,display_name,joined_at&family_id=eq."
-                    +enc(familyId)+"&member_status=eq.approved&order=joined_at.asc",null,null);
+                    +enc(familyId)+"&order=joined_at.asc",null,null);
             cachedMembers=new JSONArray(raw);
             runOnUiThread(()->{
                 content.removeView(load);
@@ -557,10 +557,12 @@ public class MainActivity extends Activity {
                 for(int i=0;i<cachedMembers.length();i++){
                     try{
                         JSONObject m=cachedMembers.getJSONObject(i);
+                        String memberState=m.optString("member_status","approved");
+                        if ("blocked".equals(memberState) && !"owner".equals(role)) continue;
                         LinearLayout c=card();
                         String n=m.optString("display_name","عضو خانواده");
                         c.addView(text(n,15,fg,true));gap(c,4);
-                        c.addView(text(roleLabel(m.optString("role"))+"   •   "+shortId(m.optString("user_id")),11,muted,false));
+                        c.addView(text(roleLabel(m.optString("role"))+"   •   "+("blocked".equals(memberState)?"مسدود":"فعال")+"   •   "+shortId(m.optString("user_id")),11,muted,false));
                         if("owner".equals(role) && !userId.equals(m.optString("user_id"))){
                             gap(c,8);c.addView(button("مدیریت عضو",false,()->manageMember(m)));
                         }
