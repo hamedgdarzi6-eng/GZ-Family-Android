@@ -11,6 +11,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
@@ -27,6 +29,7 @@ import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -73,6 +76,8 @@ public class MainActivity extends Activity {
     private String memberStatus = "";
     private String inviteCode = "";
     private String musicPath = "";
+    private String familyLogoPath = "";
+    private String welcomeImagePath = "";
     private String welcomeMessage = "به خانواده خوش آمدید";
     private String announcement = "";
     private String currentPage = "home";
@@ -314,7 +319,11 @@ public class MainActivity extends Activity {
             welcomeMessage=v.optString("welcome_message","به خانواده خوش آمدید");
             announcement=v.optString("announcement_text","");
             musicPath=v.optString("background_music_path","");
+            familyLogoPath=v.optString("family_logo_path","");
+            welcomeImagePath=v.optString("welcome_image_path","");
             if ("null".equals(musicPath)) musicPath="";
+            if ("null".equals(familyLogoPath)) familyLogoPath="";
+            if ("null".equals(welcomeImagePath)) welcomeImagePath="";
         }
     }
 
@@ -346,7 +355,7 @@ public class MainActivity extends Activity {
                     .put("welcome_message","به خانواده خوش آمدید");
             api("POST","/rest/v1/family_settings",setting,"return=minimal");
             familyId=id; role="owner"; memberStatus="approved"; familyName=name.trim(); inviteCode=code;
-            welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath="";
+            welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath=""; familyLogoPath=""; welcomeImagePath="";
             recordVisit();
             runOnUiThread(() -> showPage("home"));
         });
@@ -448,8 +457,15 @@ public class MainActivity extends Activity {
         currentPage=page;applyPalette();
         root=column();root.setBackgroundColor(bg);setContentView(root);
         LinearLayout header=row();header.setPadding(dp(16),dp(12),dp(16),dp(10));
-        TextView mark=text("GZ",20,accent,true);mark.setGravity(Gravity.CENTER);
-        mark.setBackground(shape(panel,13,accent));header.addView(mark,new LinearLayout.LayoutParams(dp(46),dp(44)));
+        if (familyLogoPath.isEmpty()) {
+            TextView mark=text("GZ",20,accent,true);mark.setGravity(Gravity.CENTER);
+            mark.setBackground(shape(panel,13,accent));header.addView(mark,new LinearLayout.LayoutParams(dp(46),dp(44)));
+        } else {
+            ImageView mark=new ImageView(this);mark.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            mark.setBackground(shape(panel,13,accent));mark.setClipToOutline(true);
+            header.addView(mark,new LinearLayout.LayoutParams(dp(46),dp(44)));
+            loadSignedImage(familyLogoPath,mark);
+        }
         LinearLayout labels=column();labels.setPadding(dp(10),0,dp(8),0);
         labels.addView(text(familyName.isEmpty()?"GZ FAMILY":familyName,16,fg,true));
         labels.addView(text(displayName.isEmpty()?userEmail:displayName,11,muted,false));
@@ -488,6 +504,15 @@ public class MainActivity extends Activity {
 
     private void buildHome() {
         title("سلام، "+(displayName.isEmpty()?"خوش آمدی":displayName),welcomeMessage);
+        if (!welcomeImagePath.isEmpty()) {
+            ImageView welcome=new ImageView(this);
+            welcome.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            welcome.setBackground(shape(panel,18,accent));
+            welcome.setClipToOutline(true);
+            LinearLayout.LayoutParams wp=new LinearLayout.LayoutParams(-1,dp(150));
+            wp.bottomMargin=dp(12);content.addView(welcome,wp);
+            loadSignedImage(welcomeImagePath,welcome);
+        }
         LinearLayout hero=card();hero.setBackground(shape(light?Color.rgb(255,244,244):Color.rgb(39,32,21),20,accent));
         hero.addView(text("GZ FAMILY",12,accent,true));gap(hero,8);
         hero.addView(text("خاطرات خانواده، یک‌جا و همیشه همراه",21,fg,true));gap(hero,8);
@@ -774,6 +799,8 @@ public class MainActivity extends Activity {
             JSONObject patch=new JSONObject().put(key,path).put("updated_by",userId);
             api("PATCH","/rest/v1/family_settings?family_id=eq."+enc(familyId),patch,"return=minimal");
             if("music".equals(purpose)) musicPath=path;
+            if("logo".equals(purpose)) familyLogoPath=path;
+            if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
         runOnUiThread(()->{toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("archive");});
@@ -798,6 +825,42 @@ public class MainActivity extends Activity {
             }
         }catch(Exception ignored){}
         return -1;
+    }
+
+    private void loadSignedImage(String path,ImageView target) {
+        async(() -> {
+            String signed=SupabaseApi.sign(path,accessToken);
+            java.net.HttpURLConnection connection=(java.net.HttpURLConnection)new java.net.URL(signed).openConnection();
+            connection.setConnectTimeout(15000);connection.setReadTimeout(20000);
+            Bitmap bitmap;
+            try(InputStream in=connection.getInputStream()){bitmap=BitmapFactory.decodeStream(in);}
+            finally{connection.disconnect();}
+            if(bitmap!=null)runOnUiThread(()->target.setImageBitmap(bitmap));
+        });
+    }
+
+    private void refreshFamilySettings() {
+        async(() -> {
+            String raw=api("GET","/rest/v1/family_settings?select=welcome_message,announcement_text,background_music_path,family_logo_path,welcome_image_path&family_id=eq."
+                +enc(familyId)+"&limit=1",null,null);
+            JSONArray rows=new JSONArray(raw);
+            if(rows.length()>0){
+                JSONObject v=rows.getJSONObject(0);
+                String newMusic=v.optString("background_music_path","");
+                String oldMusic=musicPath;
+                welcomeMessage=v.optString("welcome_message",welcomeMessage);
+                announcement=v.optString("announcement_text","");
+                musicPath="null".equals(newMusic)?"":newMusic;
+                familyLogoPath=v.optString("family_logo_path","");
+                welcomeImagePath=v.optString("welcome_image_path","");
+                if("null".equals(familyLogoPath))familyLogoPath="";
+                if("null".equals(welcomeImagePath))welcomeImagePath="";
+                if(musicEnabled&&!oldMusic.equals(musicPath)){
+                    stopMusicPlayerOnly();
+                    if(!musicPath.isEmpty())startMusic();
+                }
+            }
+        });
     }
 
     private void downloadFile(String path,String name) {
@@ -934,7 +997,7 @@ public class MainActivity extends Activity {
     }
     private void stopMusic(){stopMusicPlayerOnly();}
     @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
-    @Override protected void onResume(){super.onResume();if(musicEnabled&&!musicPath.isEmpty())startMusic();}
+    @Override protected void onResume(){super.onResume();if(!familyId.isEmpty())refreshFamilySettings();if(musicEnabled&&!musicPath.isEmpty())startMusic();}
 
     private boolean isAdmin(){return "owner".equals(role)||"admin".equals(role);}
     private String roleLabel(String r){return "owner".equals(r)?"مدیر اصلی":"admin".equals(r)?"مدیر":"عضو";}
