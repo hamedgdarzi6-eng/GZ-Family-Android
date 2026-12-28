@@ -33,6 +33,9 @@ import java.io.FileOutputStream;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
 import java.util.UUID;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -66,6 +69,7 @@ public class MainActivity extends Activity {
     private String welcomeMessage = "به خانواده خوش آمدید";
     private String announcement = "";
     private String currentPage = "home";
+    private String pendingInviteCode = "";
     private String pickPurpose = "file";
     private JSONArray cachedFiles = new JSONArray();
     private JSONArray cachedMembers = new JSONArray();
@@ -87,11 +91,26 @@ public class MainActivity extends Activity {
         userEmail = prefs.getString("email", "");
         displayName = prefs.getString("display_name", "");
         applyPalette();
+        readInviteIntent(getIntent());
         if (!accessToken.isEmpty() && !userId.isEmpty()) {
             loadContext();
         } else {
             showAuth();
         }
+    }
+
+    private void readInviteIntent(Intent intent) {
+        if (intent != null && intent.getData() != null) {
+            String code = intent.getData().getQueryParameter("code");
+            if (code != null && !code.trim().isEmpty()) pendingInviteCode = code.trim();
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readInviteIntent(intent);
+        if (!pendingInviteCode.isEmpty() && familyId.isEmpty() && !accessToken.isEmpty()) showSetup();
     }
 
     private void applyPalette() {
@@ -381,10 +400,10 @@ public class MainActivity extends Activity {
         LinearLayout j=card();j.addView(text("درخواست عضویت",18,fg,true));gap(j,8);
         EditText memberName=field("نام نمایشی",InputType.TYPE_CLASS_TEXT);
         memberName.setText(displayName);j.addView(memberName);gap(j,8);
-        EditText code=field("کد دعوت خانواده",InputType.TYPE_CLASS_TEXT);code.setAllCaps(true);j.addView(code);gap(j,10);
+        EditText code=field("کد دعوت خانواده",InputType.TYPE_CLASS_TEXT);code.setAllCaps(true);code.setText(pendingInviteCode);j.addView(code);gap(j,10);
         j.addView(button("ارسال درخواست عضویت",true,()->{
             String n=memberName.getText().toString().trim(), k=code.getText().toString().trim();
-            if(n.isEmpty()||k.isEmpty()){toast("نام و کد دعوت را وارد کن.");return;}requestJoin(k,n,"code");
+            if(n.isEmpty()||k.isEmpty()){toast("نام و کد دعوت را وارد کن.");return;}requestJoin(k,n,(!pendingInviteCode.isEmpty() && pendingInviteCode.equalsIgnoreCase(k))?"link":"code");
         }));
         gap(content,20);content.addView(button("خروج از حساب",false,()->logout()));
     }
@@ -460,7 +479,8 @@ public class MainActivity extends Activity {
         gap(hero,15);hero.addView(button("افزودن فایل",true,()->chooseFile("file")));
         LinearLayout code=card();code.addView(text("کد دعوت خانواده",15,fg,true));gap(code,6);
         code.addView(text(inviteCode.isEmpty()?"کد دعوت در دسترس نیست":inviteCode,16,accent,true));gap(code,9);
-        code.addView(button("کپی کد دعوت",false,()->copy(inviteCode)));
+        code.addView(button("کپی کد دعوت",false,()->copy(inviteCode)));gap(code,7);
+        code.addView(button("اشتراک‌گذاری لینک دعوت",false,()->shareInviteLink()));
         if(!announcement.isEmpty()){
             LinearLayout a=card();a.addView(text("اطلاعیه خانواده",15,fg,true));gap(a,6);a.addView(text(announcement,13,muted,false));
         }
@@ -690,7 +710,7 @@ public class MainActivity extends Activity {
 
     private void markNotification(String id) {
         async(() -> {
-            JSONObject body=new JSONObject().put("read_at",java.time.Instant.now().toString());
+            JSONObject body=new JSONObject().put("read_at",utcNow());
             api("PATCH","/rest/v1/family_notifications?id=eq."+enc(id),body,"return=minimal");
             runOnUiThread(()->showPage("notifications"));
         });
@@ -833,6 +853,18 @@ public class MainActivity extends Activity {
         if(size<1024*1024)return String.format(Locale.US,"%.1f KB",size/1024f);
         return String.format(Locale.US,"%.1f MB",size/(1024f*1024f));
     }
+    private void shareInviteLink(){
+        if(inviteCode==null||inviteCode.isEmpty()){toast("لینک دعوت در دسترس نیست.");return;}
+        Intent send=new Intent(Intent.ACTION_SEND);send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_TEXT,"برای درخواست عضویت در GZ Family این لینک را باز کن:\ngzfamily://join?code="+Uri.encode(inviteCode));
+        startActivity(Intent.createChooser(send,"اشتراک‌گذاری دعوت‌نامه"));
+    }
+
+    private String utcNow(){
+        SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'",Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));return f.format(new Date());
+    }
+
     private void copy(String value){
         if(value==null||value.isEmpty()){toast("کدی برای کپی وجود ندارد.");return;}
         ClipboardManager manager=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
