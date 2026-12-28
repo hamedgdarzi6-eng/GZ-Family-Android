@@ -120,7 +120,7 @@ public final class SupabaseApi {
             String message = body;
             try {
                 JSONObject err = new JSONObject(body);
-                message = err.optString("message", err.optString("msg", err.optString("error_description", body)));
+                message = err.optString("message", err.optString("msg", err.optString("error_description", err.optString("error", body))));
             } catch (Exception ignored) {}
             throw new IOException("HTTP " + status + ": " + message);
         }
