@@ -3,6 +3,9 @@ package ir.gzfamily.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -14,6 +17,9 @@ import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -77,6 +83,10 @@ public class MainActivity extends Activity {
     private JSONArray cachedRequests = new JSONArray();
 
     private static final int PICK_FILE = 401;
+    private static final String NOTICE_CHANNEL = "gz_family_updates";
+    private final Handler noticeHandler = new Handler(Looper.getMainLooper());
+    private boolean noticeBaselineReady = false;
+    private String lastNoticeId = "";
 
     private interface Job { void run() throws Exception; }
 
@@ -92,6 +102,10 @@ public class MainActivity extends Activity {
         userEmail = prefs.getString("email", "");
         displayName = prefs.getString("display_name", "");
         applyPalette();
+        createNoticeChannel();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 733);
+        }
         readInviteIntent(getIntent());
         if (!accessToken.isEmpty() && !userId.isEmpty()) {
             loadContext();
@@ -430,6 +444,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPage(String page) {
+        startNotificationPolling();
         currentPage=page;applyPalette();
         root=column();root.setBackgroundColor(bg);setContentView(root);
         LinearLayout header=row();header.setPadding(dp(16),dp(12),dp(16),dp(10));
@@ -839,12 +854,86 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void createNoticeChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager manager = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+            if (manager != null) {
+                NotificationChannel channel = new NotificationChannel(
+                    NOTICE_CHANNEL, "اعلان‌های GZ Family", NotificationManager.IMPORTANCE_DEFAULT);
+                channel.setDescription("اطلاعیه‌ها، عضویت و فایل‌های جدید خانواده");
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private final Runnable noticeRunnable = new Runnable() {
+        @Override public void run() {
+            if (familyId.isEmpty() || accessToken.isEmpty()) return;
+            async(() -> {
+                String raw = api("GET", "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
+                    + enc(userId) + "&order=created_at.desc&limit=8", null, null);
+                JSONArray rows = new JSONArray(raw);
+                if (rows.length() > 0) {
+                    if (!noticeBaselineReady) {
+                        lastNoticeId = rows.getJSONObject(0).optString("id", "");
+                        noticeBaselineReady = true;
+                    } else {
+                        java.util.ArrayList<JSONObject> fresh = new java.util.ArrayList<>();
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONObject item = rows.getJSONObject(i);
+                            String id = item.optString("id", "");
+                            if (id.equals(lastNoticeId)) break;
+                            fresh.add(item);
+                        }
+                        for (int i = fresh.size() - 1; i >= 0; i--) {
+                            JSONObject item = fresh.get(i);
+                            postLocalNotification(item.optString("id"),
+                                item.optString("title", "GZ Family"),
+                                item.optString("message", "اعلان جدید"));
+                        }
+                        lastNoticeId = rows.getJSONObject(0).optString("id", lastNoticeId);
+                    }
+                }
+            });
+            noticeHandler.postDelayed(this, 60000);
+        }
+    };
+
+    private void startNotificationPolling() {
+        if (!familyId.isEmpty()) {
+            noticeHandler.removeCallbacks(noticeRunnable);
+            noticeHandler.postDelayed(noticeRunnable, 12000);
+        }
+    }
+
+    private void stopNotificationPolling() {
+        noticeHandler.removeCallbacks(noticeRunnable);
+    }
+
+    private void postLocalNotification(String id, String title, String message) {
+        try {
+            NotificationManager manager = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, NOTICE_CHANNEL)
+                : new Notification.Builder(this);
+            builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(new Notification.BigTextStyle().bigText(message))
+                .setAutoCancel(true)
+                .setWhen(System.currentTimeMillis());
+            manager.notify(id.hashCode(), builder.build());
+        } catch (Exception ignored) {}
+    }
+
     private void stopMusicPlayerOnly() {
         musicStarting=false;
         if(mediaPlayer!=null){try{mediaPlayer.stop();}catch(Exception ignored){}try{mediaPlayer.release();}catch(Exception ignored){}mediaPlayer=null;}
     }
     private void stopMusic(){stopMusicPlayerOnly();}
-    @Override protected void onStop(){super.onStop();stopMusic();}
+    @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
     @Override protected void onResume(){super.onResume();if(musicEnabled&&!musicPath.isEmpty())startMusic();}
 
     private boolean isAdmin(){return "owner".equals(role)||"admin".equals(role);}
