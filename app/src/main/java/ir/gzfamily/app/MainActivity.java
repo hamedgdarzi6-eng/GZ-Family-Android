@@ -1,15 +1,21 @@
 package ir.gzfamily.app;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.text.TextUtils;
 import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.URLUtil;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
@@ -49,6 +55,9 @@ public class MainActivity extends Activity {
                 view.requestFocus(View.FOCUS_DOWN);
             }
         });
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
+                startDownload(url, userAgent, contentDisposition, mimeType));
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -90,7 +99,66 @@ public class MainActivity extends Activity {
 
         webView.clearCache(true);
         webView.requestFocus(View.FOCUS_DOWN);
-        webView.loadUrl("https://gz-family-site.hamedgdarzi6.workers.dev/?nativeBuild=20261225-130000");
+        webView.loadUrl("https://gz-family-site.hamedgdarzi6.workers.dev/?nativeBuild=20261228-download-fix");
+    }
+
+    private void startDownload(
+            String url,
+            String userAgent,
+            String contentDisposition,
+            String mimeType) {
+        if (TextUtils.isEmpty(url) || !url.startsWith("https://")) {
+            Toast.makeText(this,
+                    "لینک دانلود امن و معتبر نیست.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        try {
+            DownloadManager manager =
+                    (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (manager == null) {
+                throw new IllegalStateException("Download service unavailable");
+            }
+
+            String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            if (TextUtils.isEmpty(fileName)) {
+                fileName = "GZ-Family-download";
+            }
+            fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+
+            DownloadManager.Request request =
+                    new DownloadManager.Request(Uri.parse(url));
+            request.setTitle(fileName);
+            request.setDescription("دانلود فایل از GZ Family");
+            request.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS, fileName);
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(false);
+
+            if (!TextUtils.isEmpty(mimeType)) {
+                request.setMimeType(mimeType);
+            }
+            if (!TextUtils.isEmpty(userAgent)) {
+                request.addRequestHeader("User-Agent", userAgent);
+            }
+
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookies)) {
+                request.addRequestHeader("Cookie", cookies);
+            }
+
+            manager.enqueue(request);
+            Toast.makeText(this,
+                    "دانلود شروع شد؛ فایل در پوشه Downloads ذخیره می‌شود.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception exception) {
+            Toast.makeText(this,
+                    "شروع دانلود ممکن نشد. دوباره تلاش کن.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
