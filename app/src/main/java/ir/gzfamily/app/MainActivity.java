@@ -22,6 +22,9 @@ import android.os.Environment;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -41,6 +44,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URLEncoder;
 import java.security.SecureRandom;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 import java.util.UUID;
 import java.util.Locale;
 import java.text.SimpleDateFormat;
@@ -101,8 +108,8 @@ public class MainActivity extends Activity {
         light = prefs.getBoolean("light_theme", false);
         musicEnabled = prefs.getBoolean("music_enabled", false);
         musicVolume = prefs.getInt("music_volume", 55) / 100f;
-        accessToken = prefs.getString("access_token", "");
-        refreshToken = prefs.getString("refresh_token", "");
+        accessToken = readSecurePref("access_token");
+        refreshToken = readSecurePref("refresh_token");
         userId = prefs.getString("user_id", "");
         userEmail = prefs.getString("email", "");
         displayName = prefs.getString("display_name", "");
@@ -207,11 +214,62 @@ public class MainActivity extends Activity {
             userId = user.optString("id", userId);
             userEmail = user.optString("email", userEmail);
         }
-        prefs.edit().putString("access_token",accessToken)
-                .putString("refresh_token",refreshToken)
+        prefs.edit().putString("access_token",encryptForPrefs(accessToken))
+                .putString("refresh_token",encryptForPrefs(refreshToken))
                 .putString("user_id",userId)
                 .putString("email",userEmail)
                 .putString("display_name",displayName).apply();
+    }
+
+    private static final String SESSION_KEY_ALIAS = "gz_family_session_key";
+
+    private SecretKey sessionKey() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        if (store.containsAlias(SESSION_KEY_ALIAS)) {
+            return (SecretKey) store.getKey(SESSION_KEY_ALIAS, null);
+        }
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(SESSION_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build());
+        return generator.generateKey();
+    }
+
+    private String encryptForPrefs(String value) {
+        if (value == null || value.isEmpty()) return "";
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, sessionKey());
+            byte[] encrypted = cipher.doFinal(value.getBytes("UTF-8"));
+            byte[] iv = cipher.getIV();
+            byte[] packed = new byte[iv.length + encrypted.length];
+            System.arraycopy(iv, 0, packed, 0, iv.length);
+            System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
+            return "enc:" + Base64.encodeToString(packed, Base64.NO_WRAP);
+        } catch (Exception e) {
+            throw new IllegalStateException("ذخیره امن نشست ورود انجام نشد.", e);
+        }
+    }
+
+    private String readSecurePref(String key) {
+        String stored = prefs.getString(key, "");
+        if (stored == null || stored.isEmpty() || !stored.startsWith("enc:")) return stored == null ? "" : stored;
+        try {
+            byte[] packed = Base64.decode(stored.substring(4), Base64.NO_WRAP);
+            byte[] iv = new byte[12];
+            byte[] encrypted = new byte[packed.length - 12];
+            System.arraycopy(packed, 0, iv, 0, 12);
+            System.arraycopy(packed, 12, encrypted, 0, encrypted.length);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, sessionKey(), new javax.crypto.spec.GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(encrypted), "UTF-8");
+        } catch (Exception e) {
+            prefs.edit().remove(key).apply();
+            return "";
+        }
     }
 
     private JSONObject json(String... pairs) {
