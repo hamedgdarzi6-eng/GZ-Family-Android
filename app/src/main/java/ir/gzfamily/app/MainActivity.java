@@ -2,192 +2,882 @@ package ir.gzfamily.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.io.InputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.net.URLEncoder;
+import java.security.SecureRandom;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private final int GOLD = Color.rgb(218, 180, 91);
-    private final int BG = Color.rgb(10, 11, 14);
-    private final int PANEL = Color.rgb(23, 24, 29);
-    private final int MUTED = Color.rgb(157, 160, 169);
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final int GOLD = Color.rgb(220, 184, 96);
+    private final int RUBY = Color.rgb(171, 33, 54);
+    private final int MUTED_DARK = Color.rgb(166, 169, 178);
+    private int bg, panel, fg, muted, accent;
     private LinearLayout root, content;
-    private boolean light = false;
-    private String current = "home";
+    private ScrollView scroll;
+    private boolean light;
+    private boolean registerMode;
+    private boolean musicEnabled;
+    private boolean musicStarting;
+    private float musicVolume = 0.55f;
+    private MediaPlayer mediaPlayer;
+    private android.content.SharedPreferences prefs;
+
+    private String accessToken = "";
+    private String refreshToken = "";
+    private String userId = "";
+    private String userEmail = "";
+    private String displayName = "";
+    private String familyId = "";
+    private String familyName = "";
+    private String role = "";
+    private String memberStatus = "";
+    private String inviteCode = "";
+    private String musicPath = "";
+    private String welcomeMessage = "به خانواده خوش آمدید";
+    private String announcement = "";
+    private String currentPage = "home";
+    private String pickPurpose = "file";
+    private JSONArray cachedFiles = new JSONArray();
+    private JSONArray cachedMembers = new JSONArray();
+    private JSONArray cachedRequests = new JSONArray();
+
     private static final int PICK_FILE = 401;
-    private String lastFile = "";
+
+    private interface Job { void run() throws Exception; }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-        show("home");
+        prefs = getSharedPreferences("gz_family_native", MODE_PRIVATE);
+        light = prefs.getBoolean("light_theme", false);
+        musicEnabled = prefs.getBoolean("music_enabled", false);
+        musicVolume = prefs.getInt("music_volume", 55) / 100f;
+        accessToken = prefs.getString("access_token", "");
+        refreshToken = prefs.getString("refresh_token", "");
+        userId = prefs.getString("user_id", "");
+        userEmail = prefs.getString("email", "");
+        displayName = prefs.getString("display_name", "");
+        applyPalette();
+        if (!accessToken.isEmpty() && !userId.isEmpty()) {
+            loadContext();
+        } else {
+            showAuth();
+        }
     }
 
-    private GradientDrawable shape(int color, int radius, int stroke) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-        if (stroke != 0) d.setStroke(dp(1), stroke);
-        return d;
-    }
-    private int dp(int n) { return (int)(n * getResources().getDisplayMetrics().density + .5f); }
-    private TextView text(String s, int size, int color, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s); t.setTextSize(size); t.setTextColor(color);
-        t.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        t.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
-        t.setTextDirection(View.TEXT_DIRECTION_RTL);
-        return t;
-    }
-    private LinearLayout column() {
-        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l;
-    }
-    private LinearLayout row() {
-        LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setGravity(Gravity.CENTER_VERTICAL); return l;
-    }
-    private TextView button(String label, boolean primary, Runnable action) {
-        TextView b = text(label, 14, primary ? Color.rgb(18,19,22) : GOLD, true);
-        b.setGravity(Gravity.CENTER); b.setPadding(dp(16),dp(13),dp(16),dp(13));
-        b.setBackground(shape(primary ? GOLD : PANEL, 14, primary ? GOLD : Color.rgb(60,55,43)));
-        b.setOnClickListener(v -> action.run());
-        return b;
-    }
-    private LinearLayout card() {
-        LinearLayout c = column(); c.setPadding(dp(16),dp(15),dp(16),dp(15));
-        c.setBackground(shape(PANEL,18,Color.rgb(43,42,39)));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2);
-        p.bottomMargin = dp(12); content.addView(c,p); return c;
-    }
-    private void gap(LinearLayout l, int h) {
-        View v = new View(this); l.addView(v, new LinearLayout.LayoutParams(1,dp(h)));
-    }
-    private void show(String page) {
-        current = page;
-        root = column(); root.setBackgroundColor(light ? Color.rgb(245,245,247) : BG);
-        setContentView(root);
-        LinearLayout header = row(); header.setPadding(dp(18),dp(12),dp(18),dp(12));
-        TextView mark = text("GZ",20,GOLD,true); mark.setGravity(Gravity.CENTER);
-        mark.setBackground(shape(light ? Color.WHITE : PANEL,13,GOLD));
-        header.addView(mark,new LinearLayout.LayoutParams(dp(48),dp(44)));
-        LinearLayout brand = column(); brand.setPadding(dp(12),0,0,0);
-        brand.addView(text("GZ FAMILY",17,light?Color.rgb(30,30,34):Color.WHITE,true));
-        brand.addView(text("فضای خانوادگی مشترک",11,MUTED,false));
-        header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        header.addView(button(light ? "حالت تیره" : "حالت روشن",false,() -> {light=!light;show(current);}));
-        root.addView(header);
-        ScrollView scroll = new ScrollView(this); scroll.setFillViewport(false);
-        content = column(); content.setPadding(dp(16),dp(10),dp(16),dp(20));
-        scroll.addView(content); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        if ("home".equals(page)) home();
-        else if ("files".equals(page)) files();
-        else if ("members".equals(page)) members();
-        else if ("account".equals(page)) account();
-        LinearLayout nav = row(); nav.setPadding(dp(8),dp(8),dp(8),dp(8));
-        nav.setBackgroundColor(light?Color.WHITE:Color.rgb(16,17,20));
-        String[][] items={{"خانه","home"},{"آرشیو","files"},{"اعضا","members"},{"حساب","account"}};
-        for(String[] item:items) {
-            final String key=item[1];
-            TextView n=text(item[0],12,current.equals(key)?GOLD:MUTED,true); n.setGravity(Gravity.CENTER);
-            n.setPadding(dp(4),dp(12),dp(4),dp(12)); n.setOnClickListener(v->show(key));
-            nav.addView(n,new LinearLayout.LayoutParams(0,-2,1));
+    private void applyPalette() {
+        if (light) {
+            bg = Color.rgb(247,247,249);
+            panel = Color.WHITE;
+            fg = Color.rgb(30,31,36);
+            muted = Color.rgb(112,114,124);
+            accent = RUBY;
+        } else {
+            bg = Color.rgb(9,10,13);
+            panel = Color.rgb(23,24,29);
+            fg = Color.rgb(247,247,249);
+            muted = MUTED_DARK;
+            accent = GOLD;
         }
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(light ? Color.WHITE : Color.rgb(15,16,19));
+        getWindow().getDecorView().setSystemUiVisibility(light ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0);
+    }
+
+    private void async(Job job) {
+        worker.execute(() -> {
+            try { job.run(); }
+            catch (Exception e) {
+                String message = niceError(e);
+                runOnUiThread(() -> toast(message));
+            }
+        });
+    }
+
+    private String niceError(Exception e) {
+        String s = e.getMessage() == null ? "خطای نامشخص" : e.getMessage();
+        if (s.contains("Invalid login credentials")) return "ایمیل یا رمز عبور درست نیست.";
+        if (s.contains("Email not confirmed")) return "ابتدا ایمیلت را تأیید کن.";
+        if (s.contains("already registered")) return "این ایمیل قبلاً ثبت شده است.";
+        if (s.contains("Invitation code was not found")) return "کد دعوت پیدا نشد.";
+        if (s.contains("already a family member")) return "این حساب از قبل عضو خانواده است.";
+        if (s.contains("Family approval is required")) return "عضویت باید توسط مدیر تأیید شود.";
+        if (s.contains("Administrator access required")) return "این بخش فقط برای مدیر خانواده است.";
+        if (s.contains("Only the family owner")) return "این کار فقط در اختیار مدیر اصلی است.";
+        if (s.contains("blocked from this family")) return "این حساب از خانواده مسدود شده است.";
+        if (s.contains("HTTP 401")) return "نشست ورود منقضی شده است؛ دوباره وارد شو.";
+        if (s.contains("HTTP 403")) return "برای این کار دسترسی نداری.";
+        if (s.contains("HTTP 404")) return "این بخش هنوز در سرور آماده نیست.";
+        if (s.length() > 200) s = s.substring(0,200);
+        return s;
+    }
+
+    private String api(String method, String path, JSONObject body, String prefer) throws Exception {
+        try {
+            return SupabaseApi.call(method, path, body, accessToken, prefer);
+        } catch (Exception e) {
+            if (e.getMessage() != null && e.getMessage().contains("HTTP 401") && !refreshToken.isEmpty()) {
+                refreshSession();
+                return SupabaseApi.call(method, path, body, accessToken, prefer);
+            }
+            throw e;
+        }
+    }
+
+    private void refreshSession() throws Exception {
+        JSONObject body = new JSONObject().put("refresh_token", refreshToken);
+        String raw = SupabaseApi.call("POST", "/auth/v1/token?grant_type=refresh_token", body, null, null);
+        JSONObject session = new JSONObject(raw);
+        saveSession(session);
+    }
+
+    private void saveSession(JSONObject session) {
+        accessToken = session.optString("access_token", accessToken);
+        refreshToken = session.optString("refresh_token", refreshToken);
+        JSONObject user = session.optJSONObject("user");
+        if (user != null) {
+            userId = user.optString("id", userId);
+            userEmail = user.optString("email", userEmail);
+        }
+        prefs.edit().putString("access_token",accessToken)
+                .putString("refresh_token",refreshToken)
+                .putString("user_id",userId)
+                .putString("email",userEmail)
+                .putString("display_name",displayName).apply();
+    }
+
+    private JSONObject json(String... pairs) {
+        JSONObject out = new JSONObject();
+        try { for(int i=0;i+1<pairs.length;i+=2) out.put(pairs[i],pairs[i+1]); }
+        catch(Exception ignored) {}
+        return out;
+    }
+
+    private String enc(String s) {
+        try { return URLEncoder.encode(s,"UTF-8").replace("+","%20"); }
+        catch(Exception e) { return s; }
+    }
+
+    private void signIn(String email, String password) {
+        async(() -> {
+            JSONObject body = new JSONObject().put("email",email.trim()).put("password",password);
+            String raw = SupabaseApi.call("POST","/auth/v1/token?grant_type=password",body,null,null);
+            JSONObject session = new JSONObject(raw);
+            saveSession(session);
+            runOnUiThread(() -> loadContext());
+        });
+    }
+
+    private void signUp(String name, String email, String password) {
+        async(() -> {
+            JSONObject body = new JSONObject().put("email",email.trim()).put("password",password)
+                    .put("data",new JSONObject().put("display_name",name.trim()));
+            String raw = SupabaseApi.call("POST","/auth/v1/signup",body,null,null);
+            JSONObject result = new JSONObject(raw);
+            displayName = name.trim();
+            JSONObject user = result.optJSONObject("user");
+            if (user == null) user = result;
+            if (user.has("id")) userId = user.optString("id");
+            if (result.has("access_token")) {
+                saveSession(result);
+                runOnUiThread(() -> loadContext());
+            } else {
+                prefs.edit().putString("display_name",displayName).putString("email",email.trim()).apply();
+                runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("ثبت‌نام انجام شد")
+                        .setMessage("برای فعال‌شدن حساب، ایمیل تأیید را بررسی کن؛ سپس وارد برنامه شو.")
+                        .setPositiveButton("ورود", (d,w) -> { registerMode=false; showAuth(); }).show());
+            }
+        });
+    }
+
+    private void logout() {
+        async(() -> {
+            try { api("POST","/auth/v1/logout",null,null); } catch(Exception ignored) {}
+            stopMusic();
+            accessToken = ""; refreshToken = ""; userId = ""; userEmail = "";
+            familyId = ""; familyName = ""; role = ""; inviteCode = "";
+            prefs.edit().clear().apply();
+            runOnUiThread(() -> showAuth());
+        });
+    }
+
+    private void loadContext() {
+        async(() -> {
+            String raw = api("GET","/rest/v1/family_members?select=family_id,role,member_status,display_name&user_id=eq."
+                    + enc(userId) + "&limit=1",null,null);
+            JSONArray rows = new JSONArray(raw);
+            if (rows.length() > 0) {
+                JSONObject m = rows.getJSONObject(0);
+                familyId = m.optString("family_id");
+                role = m.optString("role","member");
+                memberStatus = m.optString("member_status","approved");
+                if (!m.optString("display_name").isEmpty()) displayName = m.optString("display_name");
+                if ("blocked".equals(memberStatus)) {
+                    runOnUiThread(() -> showBlocked());
+                    return;
+                }
+                if ("approved".equals(memberStatus)) {
+                    loadFamilyDetails();
+                    recordVisit();
+                    runOnUiThread(() -> showPage("home"));
+                    return;
+                }
+            }
+            String requests = api("GET","/rest/v1/family_join_requests?select=id,status,family_id&user_id=eq."
+                    + enc(userId) + "&order=created_at.desc&limit=1",null,null);
+            JSONArray pending = new JSONArray(requests);
+            if (pending.length() > 0 && "pending".equals(pending.getJSONObject(0).optString("status"))) {
+                runOnUiThread(() -> showPending());
+            } else {
+                runOnUiThread(() -> showSetup());
+            }
+        });
+    }
+
+    private void loadFamilyDetails() throws Exception {
+        String raw = api("GET","/rest/v1/families?select=name,invite_code&id=eq." + enc(familyId) + "&limit=1",null,null);
+        JSONArray rows = new JSONArray(raw);
+        if (rows.length()>0) {
+            JSONObject f=rows.getJSONObject(0);
+            familyName=f.optString("name","GZ Family");
+            inviteCode=f.optString("invite_code","");
+        }
+        String s = api("GET","/rest/v1/family_settings?select=welcome_message,announcement_text,background_music_path,family_logo_path,welcome_image_path&family_id=eq."
+                + enc(familyId) + "&limit=1",null,null);
+        JSONArray settings = new JSONArray(s);
+        if (settings.length()>0) {
+            JSONObject v=settings.getJSONObject(0);
+            welcomeMessage=v.optString("welcome_message","به خانواده خوش آمدید");
+            announcement=v.optString("announcement_text","");
+            musicPath=v.optString("background_music_path","");
+            if ("null".equals(musicPath)) musicPath="";
+        }
+    }
+
+    private void recordVisit() {
+        async(() -> {
+            String visit = UUID.randomUUID().toString();
+            JSONObject event = new JSONObject().put("family_id",familyId).put("user_id",userId)
+                    .put("visit_id",visit).put("display_name",displayName.isEmpty()?userEmail:displayName);
+            api("POST","/rest/v1/family_login_events",event,"return=minimal");
+            JSONObject activity = new JSONObject().put("family_id",familyId).put("user_id",userId)
+                    .put("event_type","login").put("details",new JSONObject().put("source","android_app"));
+            api("POST","/rest/v1/family_activity_logs",activity,"return=minimal");
+        });
+    }
+
+    private void createFamily(String name) {
+        async(() -> {
+            String code = makeInviteCode();
+            JSONObject family = new JSONObject().put("name",name.trim()).put("created_by",userId).put("invite_code",code);
+            JSONArray result = new JSONArray(api("POST","/rest/v1/families",family,"return=representation"));
+            if (result.length()==0) throw new Exception("ساخت خانواده انجام نشد.");
+            String id = result.getJSONObject(0).getString("id");
+            JSONObject membership = new JSONObject().put("family_id",id).put("user_id",userId)
+                    .put("role","owner").put("member_status","approved")
+                    .put("display_name",displayName.isEmpty()?userEmail:displayName)
+                    .put("invite_validated",false);
+            api("POST","/rest/v1/family_members",membership,"return=minimal");
+            JSONObject setting = new JSONObject().put("family_id",id).put("updated_by",userId)
+                    .put("welcome_message","به خانواده خوش آمدید");
+            api("POST","/rest/v1/family_settings",setting,"return=minimal");
+            familyId=id; role="owner"; memberStatus="approved"; familyName=name.trim(); inviteCode=code;
+            welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath="";
+            recordVisit();
+            runOnUiThread(() -> showPage("home"));
+        });
+    }
+
+    private String makeInviteCode() {
+        final String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        SecureRandom random = new SecureRandom();
+        StringBuilder b = new StringBuilder();
+        for(int i=0;i<24;i++) b.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        return b.toString();
+    }
+
+    private void requestJoin(String code, String name, String method) {
+        async(() -> {
+            JSONObject body = new JSONObject().put("p_invite_code",code.trim())
+                    .put("p_display_name",name.trim()).put("p_invite_method",method);
+            api("POST","/rest/v1/rpc/request_family_join",body,null);
+            displayName=name.trim();
+            prefs.edit().putString("display_name",displayName).apply();
+            runOnUiThread(() -> showPending());
+        });
+    }
+
+    private void showAuth() {
+        applyPalette();
+        root = column(); root.setBackgroundColor(bg); setContentView(root);
+        LinearLayout top=column(); top.setPadding(dp(24),dp(34),dp(24),dp(18));
+        TextView logo=text("GZ",40,accent,true); logo.setGravity(Gravity.CENTER);
+        logo.setBackground(shape(panel,24,accent));
+        top.addView(logo,new LinearLayout.LayoutParams(dp(82),dp(82)));
+        top.addView(text("GZ FAMILY",22,fg,true)); gap(top,4);
+        top.addView(text("فضای امن و خصوصی خاطرات خانواده",13,muted,false)); root.addView(top);
+        LinearLayout form=column(); form.setPadding(dp(22),dp(20),dp(22),dp(22));
+        form.setBackground(shape(panel,22,light?Color.rgb(224,224,230):Color.rgb(54,48,37)));
+        LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2); fp.setMargins(dp(18),dp(10),dp(18),dp(12));root.addView(form,fp);
+        form.addView(text(registerMode?"ساخت حساب کاربری":"ورود به حساب",19,fg,true));gap(form,14);
+        EditText name = null;
+        if(registerMode){name=field("نام نمایشی",InputType.TYPE_CLASS_TEXT);form.addView(name);gap(form,10);}
+        EditText email=field("ایمیل",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);form.addView(email);gap(form,10);
+        EditText pass=field("رمز عبور",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);form.addView(pass);gap(form,14);
+        final EditText finalName=name;
+        form.addView(button(registerMode?"ایجاد حساب":"ورود",true,()->{
+            String e=email.getText().toString().trim(), p=pass.getText().toString();
+            if(e.isEmpty()||p.length()<6){toast("ایمیل و رمز عبور معتبر وارد کن.");return;}
+            if(registerMode){String n=finalName.getText().toString().trim();if(n.isEmpty()){toast("نام نمایشی را وارد کن.");return;}signUp(n,e,p);}
+            else signIn(e,p);
+        }));
+        gap(form,12);
+        form.addView(button(registerMode?"قبلاً حساب دارم؛ ورود":"حساب ندارم؛ ثبت‌نام",false,()->{registerMode=!registerMode;showAuth();}));
+        TextView note=text("ورود با حساب اختصاصی؛ فایل‌ها فقط برای اعضای تأییدشده خانواده قابل دسترسی‌اند.",11,muted,false);
+        note.setPadding(dp(22),dp(12),dp(22),dp(12)); root.addView(note);
+    }
+
+    private void showSetup() {
+        applyPalette(); root=column();root.setBackgroundColor(bg);setContentView(root);
+        content=column();content.setPadding(dp(22),dp(32),dp(22),dp(24));
+        root.addView(content);
+        content.addView(text("به GZ Family خوش آمدی",24,fg,true));gap(content,8);
+        content.addView(text("یک خانواده جدید بساز یا با کد دعوت به خانواده‌ات درخواست عضویت بده.",13,muted,false));gap(content,20);
+        LinearLayout c=card();c.addView(text("ساخت خانواده جدید",18,fg,true));gap(c,10);
+        EditText family=field("نام خانواده",InputType.TYPE_CLASS_TEXT);c.addView(family);gap(c,10);
+        c.addView(button("ساخت خانواده و مدیر شدن",true,()->{
+            String n=family.getText().toString().trim();if(n.length()<2){toast("نام خانواده را وارد کن.");return;}createFamily(n);
+        }));
+        LinearLayout j=card();j.addView(text("درخواست عضویت",18,fg,true));gap(j,8);
+        EditText memberName=field("نام نمایشی",InputType.TYPE_CLASS_TEXT);
+        memberName.setText(displayName);j.addView(memberName);gap(j,8);
+        EditText code=field("کد دعوت خانواده",InputType.TYPE_CLASS_TEXT);code.setAllCaps(true);j.addView(code);gap(j,10);
+        j.addView(button("ارسال درخواست عضویت",true,()->{
+            String n=memberName.getText().toString().trim(), k=code.getText().toString().trim();
+            if(n.isEmpty()||k.isEmpty()){toast("نام و کد دعوت را وارد کن.");return;}requestJoin(k,n,"code");
+        }));
+        gap(content,20);content.addView(button("خروج از حساب",false,()->logout()));
+    }
+
+    private void showPending() {
+        applyPalette();root=column();root.setBackgroundColor(bg);setContentView(root);
+        LinearLayout box=column();box.setGravity(Gravity.CENTER);box.setPadding(dp(28),dp(40),dp(28),dp(30));
+        root.addView(box,new LinearLayout.LayoutParams(-1,0,1));
+        TextView icon=text("⌛",42,accent,true);icon.setGravity(Gravity.CENTER);box.addView(icon);
+        box.addView(text("درخواست عضویت ارسال شد",22,fg,true));
+        box.addView(text("پس از تأیید مدیر خانواده، آرشیو و اعضا برایت فعال می‌شوند.",13,muted,false));
+        gap(box,22);box.addView(button("بررسی وضعیت درخواست",true,()->loadContext()));gap(box,10);
+        box.addView(button("خروج از حساب",false,()->logout()));
+    }
+
+    private void showBlocked() {
+        applyPalette();root=column();root.setBackgroundColor(bg);setContentView(root);
+        LinearLayout box=column();box.setGravity(Gravity.CENTER);box.setPadding(dp(24),dp(40),dp(24),dp(40));
+        root.addView(box,new LinearLayout.LayoutParams(-1,0,1));
+        box.addView(text("دسترسی این حساب مسدود شده است.",20,fg,true));
+        box.addView(text("برای پیگیری با مدیر خانواده تماس بگیر.",13,muted,false));
+        gap(box,16);box.addView(button("خروج",true,()->logout()));
+    }
+
+    private void showPage(String page) {
+        currentPage=page;applyPalette();
+        root=column();root.setBackgroundColor(bg);setContentView(root);
+        LinearLayout header=row();header.setPadding(dp(16),dp(12),dp(16),dp(10));
+        TextView mark=text("GZ",20,accent,true);mark.setGravity(Gravity.CENTER);
+        mark.setBackground(shape(panel,13,accent));header.addView(mark,new LinearLayout.LayoutParams(dp(46),dp(44)));
+        LinearLayout labels=column();labels.setPadding(dp(10),0,dp(8),0);
+        labels.addView(text(familyName.isEmpty()?"GZ FAMILY":familyName,16,fg,true));
+        labels.addView(text(displayName.isEmpty()?userEmail:displayName,11,muted,false));
+        header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(button(light?"تیره":"روشن",false,()->{light=!light;prefs.edit().putBoolean("light_theme",light).apply();showPage(currentPage);}));
+        root.addView(header);
+        scroll=new ScrollView(this);scroll.setFillViewport(false);
+        content=column();content.setPadding(dp(16),dp(8),dp(16),dp(18));scroll.addView(content);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        switch(page){
+            case "home": buildHome();break;
+            case "archive": buildArchive();break;
+            case "members": buildMembers();break;
+            case "admin": buildAdmin();break;
+            case "settings": buildSettings();break;
+            case "notifications": buildNotifications();break;
+            default: buildHome();
+        }
+        LinearLayout music=row();music.setPadding(dp(14),dp(8),dp(14),dp(8));music.setBackground(shape(panel,14,accent));
+        TextView musicLabel=text(musicEnabled?"موسیقی خانواده: روشن":"موسیقی خانواده: خاموش",12,fg,true);
+        music.addView(musicLabel,new LinearLayout.LayoutParams(0,-2,1));
+        music.addView(button(musicEnabled?"خاموش":"پخش",true,()->toggleMusic()));
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.setMargins(dp(12),dp(3),dp(12),dp(5));root.addView(music,mp);
+        LinearLayout nav=row();nav.setPadding(dp(4),dp(5),dp(4),dp(5));nav.setBackgroundColor(light?Color.WHITE:Color.rgb(15,16,19));
+        addNav(nav,"خانه","home");addNav(nav,"آرشیو","archive");addNav(nav,"اعضا","members");
+        if(isAdmin()) addNav(nav,"مدیریت","admin");
+        addNav(nav,"تنظیمات","settings");addNav(nav,"اعلان","notifications");
         root.addView(nav);
     }
-    private void title(String s, String sub) {
-        content.addView(text(s,23,light?Color.rgb(25,26,30):Color.WHITE,true));
-        content.addView(text(sub,12,MUTED,false)); gap(content,18);
+
+    private void addNav(LinearLayout nav,String label,String page) {
+        TextView v=text(label,10,currentPage.equals(page)?accent:muted,true);v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(1),dp(10),dp(1),dp(10));v.setOnClickListener(w->showPage(page));
+        nav.addView(v,new LinearLayout.LayoutParams(0,-2,1));
     }
-    private void home() {
-        title("سلام، به خانواده خوش آمدی","همه خاطره‌ها، در یک جای مشترک");
-        LinearLayout hero=card(); hero.setBackground(shape(Color.rgb(38,32,21),20,GOLD));
-        hero.addView(text("GZ FAMILY",12,GOLD,true)); gap(hero,8);
-        hero.addView(text("خاطرات خانواده، همیشه کنار هم",21,Color.WHITE,true)); gap(hero,7);
-        hero.addView(text("یک فضای اختصاصی برای عکس‌ها، ویدئوها و فایل‌های خانوادگی.",13,Color.rgb(220,215,203),false));
-        gap(hero,15); hero.addView(button("افزودن فایل از گوشی",true,()->pickFile()));
-        LinearLayout stats=row(); stats.setGravity(Gravity.CENTER);
-        stat(stats,"آرشیو","فایل‌های من"); stat(stats,"اعضا","خانواده");
-        content.addView(stats); gap(content,12);
-        LinearLayout c=card(); c.addView(text("دسترسی سریع",16,Color.WHITE,true)); gap(c,12);
-        c.addView(button("مشاهده آرشیو خانوادگی",false,()->show("files"))); gap(c,8);
-        c.addView(button("اعضای خانواده",false,()->show("members")));
-        LinearLayout a=card(); a.addView(text("اطلاعیه خانواده",15,Color.WHITE,true)); gap(a,6);
-        a.addView(text("هنوز اطلاعیه‌ای ثبت نشده است.",12,MUTED,false));
-        LinearLayout f=card(); f.addView(text("فایل انتخاب‌شده",15,Color.WHITE,true)); gap(f,6);
-        f.addView(text(lastFile.isEmpty()?"هنوز فایلی از این گوشی انتخاب نشده است.":lastFile,12,MUTED,false));
+
+    private void buildHome() {
+        title("سلام، "+(displayName.isEmpty()?"خوش آمدی":displayName),welcomeMessage);
+        LinearLayout hero=card();hero.setBackground(shape(light?Color.rgb(255,244,244):Color.rgb(39,32,21),20,accent));
+        hero.addView(text("GZ FAMILY",12,accent,true));gap(hero,8);
+        hero.addView(text("خاطرات خانواده، یک‌جا و همیشه همراه",21,fg,true));gap(hero,8);
+        hero.addView(text("عکس‌ها، ویدئوها، موسیقی و اسناد خانوادگی با کیفیت اصلی.",13,muted,false));
+        gap(hero,15);hero.addView(button("افزودن فایل",true,()->chooseFile("file")));
+        LinearLayout code=card();code.addView(text("کد دعوت خانواده",15,fg,true));gap(code,6);
+        code.addView(text(inviteCode.isEmpty()?"کد دعوت در دسترس نیست":inviteCode,16,accent,true));gap(code,9);
+        code.addView(button("کپی کد دعوت",false,()->copy(inviteCode)));
+        if(!announcement.isEmpty()){
+            LinearLayout a=card();a.addView(text("اطلاعیه خانواده",15,fg,true));gap(a,6);a.addView(text(announcement,13,muted,false));
+        }
+        LinearLayout summary=card();summary.addView(text("دسترسی سریع",16,fg,true));gap(summary,10);
+        summary.addView(button("دیدن آرشیو خانوادگی",false,()->showPage("archive")));gap(summary,8);
+        summary.addView(button("مشاهده اعضای خانواده",false,()->showPage("members")));
+        LinearLayout notif=card();notif.addView(text("اعلان‌های جدید",15,fg,true));gap(notif,6);
+        notif.addView(button("باز کردن اعلان‌ها",false,()->showPage("notifications")));
+        loadHomeCounters();
     }
-    private void stat(LinearLayout parent,String value,String label) {
-        LinearLayout c=column(); c.setGravity(Gravity.CENTER); c.setPadding(dp(16),dp(14),dp(16),dp(14));
-        c.setBackground(shape(PANEL,16,Color.rgb(55,50,40)));
-        c.addView(text(value,17,GOLD,true)); c.addView(text(label,11,MUTED,false));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
-        p.setMargins(dp(4),0,dp(4),0); parent.addView(c,p);
+
+    private void loadHomeCounters() {
+        async(() -> {
+            String f=api("GET","/rest/v1/family_files?select=id&family_id=eq."+enc(familyId),null,null);
+            String m=api("GET","/rest/v1/family_members?select=user_id&family_id=eq."+enc(familyId)+"&member_status=eq.approved",null,null);
+            JSONArray files=new JSONArray(f),members=new JSONArray(m);
+            runOnUiThread(()->{
+                LinearLayout stats=column();stats.setPadding(dp(14),dp(13),dp(14),dp(13));stats.setBackground(shape(panel,16,0));
+                stats.addView(text("آرشیو: "+files.length()+" فایل    •    اعضای تأییدشده: "+members.length(),13,accent,true));
+                if(content!=null) content.addView(stats,2);
+            });
+        });
     }
-    private void files() {
-        title("آرشیو خانوادگی","مدیریت فایل‌ها و خاطرات");
-        LinearLayout c=card(); c.addView(text("افزودن فایل",17,Color.WHITE,true)); gap(c,8);
-        c.addView(text("عکس، ویدئو، موسیقی یا سند را از حافظه گوشی انتخاب کن.",12,MUTED,false)); gap(c,12);
-        c.addView(button("انتخاب فایل",true,()->pickFile()));
-        LinearLayout d=card(); d.addView(text("فایل‌های انتخاب‌شده در این نسخه",15,Color.WHITE,true));gap(d,8);
-        d.addView(text(lastFile.isEmpty()?"هنوز فایلی انتخاب نشده است.":lastFile,12,MUTED,false));
-        gap(content,4);
-        content.addView(text("توجه: این نسخه فعلاً انتخاب و ذخیره فایل روی همین گوشی را انجام می‌دهد؛ همگام‌سازی ابری و نمایش فایل‌های اعضای دیگر هنوز متصل نشده است.",12,GOLD,false));
+
+    private void buildArchive() {
+        title("آرشیو خانوادگی","تمام فایل‌های به‌اشتراک‌گذاشته‌شده با خانواده");
+        LinearLayout c=card();c.addView(text("افزودن فایل",17,fg,true));gap(c,8);
+        c.addView(text("فایل‌ها با همان کیفیت اصلی بارگذاری می‌شوند.",12,muted,false));gap(c,10);
+        c.addView(button("افزودن فایل",true,()->chooseFile("file")));
+        TextView loading=text("در حال دریافت فهرست فایل‌ها…",12,muted,false);content.addView(loading);
+        async(() -> {
+            String raw=api("GET","/rest/v1/family_files?select=id,storage_path,original_name,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
+                    +enc(familyId)+"&order=created_at.desc&limit=200",null,null);
+            cachedFiles=new JSONArray(raw);
+            runOnUiThread(()->{
+                content.removeView(loading);
+                if(cachedFiles.length()==0){
+                    LinearLayout empty=card();empty.addView(text("هنوز فایلی در آرشیو نیست.",14,muted,false));return;
+                }
+                for(int i=0;i<cachedFiles.length();i++){
+                    try{addFileCard(cachedFiles.getJSONObject(i));}catch(Exception ignored){}
+                }
+            });
+        });
     }
-    private void members() {
-        title("اعضای خانواده","فضای اختصاصی اعضای تأییدشده");
-        LinearLayout c=card(); c.addView(text("مدیریت اعضا",17,Color.WHITE,true));gap(c,8);
-        c.addView(text("برای نمایش اعضا، تأیید عضویت و نقش مدیر باید سرویس حساب خانوادگی متصل شود.",12,MUTED,false));
-        gap(c,12); c.addView(button("راهنمای عضویت",false,()->new AlertDialog.Builder(this)
-            .setTitle("عضویت در GZ Family")
-            .setMessage("در نسخه کامل، عضویت با کد خانواده یا لینک دعوت انجام می‌شود و مدیر خانواده آن را تأیید می‌کند.")
-            .setPositiveButton("باشه",null).show()));
+
+    private void addFileCard(JSONObject f) {
+        String id=f.optString("id"),path=f.optString("storage_path"),name=f.optString("original_name","فایل");
+        String mime=f.optString("mime_type","");String uploader=f.optString("uploaded_by","");
+        long size=f.optLong("size_bytes",0);
+        LinearLayout c=card();c.addView(text(name,14,fg,true));gap(c,4);
+        c.addView(text(mime+"   •   "+formatSize(size),11,muted,false));gap(c,9);
+        LinearLayout actions=row();
+        TextView download=button("دانلود",true,()->downloadFile(path,name));
+        actions.addView(download,new LinearLayout.LayoutParams(0,-2,1));
+        if(userId.equals(uploader)){
+            TextView del=button("حذف فایل من",false,()->confirmDelete(id,path,name));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(7),0,0,0);actions.addView(del,p);
+        }
+        c.addView(actions);
     }
-    private void account() {
-        title("حساب کاربری","تنظیمات برنامه");
-        LinearLayout c=card(); c.addView(text("تنظیمات ظاهری",16,Color.WHITE,true));gap(c,12);
-        c.addView(button("تغییر پوسته برنامه",false,()->{light=!light;show("account");}));
-        LinearLayout d=card(); d.addView(text("درباره GZ Family",16,Color.WHITE,true));gap(d,8);
-        d.addView(text("نسخه آزمایشی بومی اندروید ۱.۱\nاین برنامه بدون باز کردن سایت اجرا می‌شود.",12,MUTED,false));
+
+    private void buildMembers() {
+        title("اعضای خانواده","اعضای فعال و تأییدشده");
+        TextView load=text("در حال دریافت اعضا…",12,muted,false);content.addView(load);
+        async(() -> {
+            String raw=api("GET","/rest/v1/family_members?select=user_id,role,member_status,display_name,joined_at&family_id=eq."
+                    +enc(familyId)+"&member_status=eq.approved&order=joined_at.asc",null,null);
+            cachedMembers=new JSONArray(raw);
+            runOnUiThread(()->{
+                content.removeView(load);
+                if(cachedMembers.length()==0){LinearLayout c=card();c.addView(text("عضوی ثبت نشده است.",13,muted,false));return;}
+                for(int i=0;i<cachedMembers.length();i++){
+                    try{
+                        JSONObject m=cachedMembers.getJSONObject(i);
+                        LinearLayout c=card();
+                        String n=m.optString("display_name","عضو خانواده");
+                        c.addView(text(n,15,fg,true));gap(c,4);
+                        c.addView(text(roleLabel(m.optString("role"))+"   •   "+shortId(m.optString("user_id")),11,muted,false));
+                        if("owner".equals(role) && !userId.equals(m.optString("user_id"))){
+                            gap(c,8);c.addView(button("مدیریت عضو",false,()->manageMember(m)));
+                        }
+                    }catch(Exception ignored){}
+                }
+            });
+        });
     }
-    private void pickFile() {
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*");
-        try { startActivityForResult(i,PICK_FILE); }
-        catch(Exception e){Toast.makeText(this,"انتخاب‌گر فایل در دسترس نیست.",Toast.LENGTH_SHORT).show();}
+
+    private void buildAdmin() {
+        title("پنل مدیریت","مدیریت درخواست‌ها، اعضا و فعالیت‌های خانواده");
+        LinearLayout req=card();req.addView(text("درخواست‌های عضویت",17,fg,true));gap(req,7);
+        TextView loading=text("در حال بررسی درخواست‌ها…",12,muted,false);req.addView(loading);
+        async(() -> {
+            String raw=api("GET","/rest/v1/family_join_requests?select=id,user_id,display_name,invite_method,status,created_at&family_id=eq."
+                    +enc(familyId)+"&status=eq.pending&order=created_at.asc",null,null);
+            cachedRequests=new JSONArray(raw);
+            runOnUiThread(()->{
+                req.removeView(loading);
+                if(cachedRequests.length()==0){req.addView(text("درخواست در انتظار وجود ندارد.",12,muted,false));}
+                for(int i=0;i<cachedRequests.length();i++){
+                    try{
+                        JSONObject item=cachedRequests.getJSONObject(i);
+                        LinearLayout box=column();box.setPadding(dp(10),dp(10),dp(10),dp(10));
+                        box.setBackground(shape(bg,12,0));box.addView(text(item.optString("display_name"),14,fg,true));
+                        box.addView(text("روش دعوت: "+item.optString("invite_method"),11,muted,false));
+                        LinearLayout actions=row();
+                        actions.addView(button("تأیید",true,()->reviewRequest(item.optString("id"),true)),new LinearLayout.LayoutParams(0,-2,1));
+                        TextView reject=button("رد درخواست",false,()->reviewRequest(item.optString("id"),false));
+                        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-2,1);rp.setMargins(dp(6),0,0,0);actions.addView(reject,rp);
+                        box.addView(actions);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=dp(8);req.addView(box,bp);
+                    }catch(Exception ignored){}
+                }
+            });
+        });
+        LinearLayout options=card();options.addView(text("ابزارهای مدیر",17,fg,true));gap(options,10);
+        options.addView(button("مدیریت اعضا و نقش‌ها",false,()->showPage("members")));gap(options,8);
+        options.addView(button("تنظیم پیام خوش‌آمد و اطلاعیه",false,()->showPage("settings")));gap(options,8);
+        options.addView(button("انتخاب موسیقی خانواده",false,()->chooseFile("music")));gap(options,8);
+        options.addView(button("ثبت تصویر لوگو",false,()->chooseFile("logo")));gap(options,8);
+        options.addView(button("ثبت تصویر خوش‌آمد",false,()->chooseFile("welcome")));gap(options,8);
+        options.addView(button("گزارش ورود و فعالیت",false,()->showActivityLogs()));
     }
+
+    private void buildSettings() {
+        title("تنظیمات","ظاهر و تنظیمات اختصاصی خانواده");
+        LinearLayout theme=card();theme.addView(text("پوسته برنامه",16,fg,true));gap(theme,8);
+        theme.addView(button(light?"فعال‌سازی حالت مشکی و طلایی":"فعال‌سازی حالت سفید و قرمز",false,()->{
+            light=!light;prefs.edit().putBoolean("light_theme",light).apply();showPage("settings");
+        }));
+        LinearLayout music=card();music.addView(text("موسیقی پس‌زمینه",16,fg,true));gap(music,7);
+        music.addView(text(musicPath.isEmpty()?"مدیر هنوز موسیقی خانواده را انتخاب نکرده است.":"موسیقی خانواده تنظیم شده است.",12,muted,false));gap(music,8);
+        music.addView(button(musicEnabled?"خاموش‌کردن موسیقی":"پخش موسیقی",true,()->toggleMusic()));
+        TextView volume=text("بلندی صدا",12,muted,false);music.addView(volume);
+        SeekBar seek=new SeekBar(this);seek.setMax(100);seek.setProgress((int)(musicVolume*100));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int p,boolean u){musicVolume=p/100f;prefs.edit().putInt("music_volume",p).apply();if(mediaPlayer!=null)mediaPlayer.setVolume(musicVolume,musicVolume);}
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
+        });music.addView(seek);
+        if(isAdmin()){
+            LinearLayout family=card();family.addView(text("تنظیمات خانواده",16,fg,true));gap(family,8);
+            EditText welcome=field("پیام خوش‌آمد",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);welcome.setText(welcomeMessage);family.addView(welcome);gap(family,8);
+            EditText announce=field("اطلاعیه خانواده",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);announce.setText(announcement);family.addView(announce);gap(family,10);
+            family.addView(button("ذخیره تنظیمات",true,()->saveSettings(welcome.getText().toString(),announce.getText().toString())));
+            gap(family,10);family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
+        }
+        LinearLayout account=card();account.addView(text("حساب",16,fg,true));gap(account,7);
+        account.addView(text(userEmail,12,muted,false));gap(account,10);
+        account.addView(button("خروج از حساب",false,()->logout()));
+    }
+
+    private void buildNotifications() {
+        title("اعلان‌ها","درخواست عضویت، فعالیت‌ها و اطلاعیه‌های خانواده");
+        TextView loading=text("در حال دریافت اعلان‌ها…",12,muted,false);content.addView(loading);
+        async(() -> {
+            String raw=api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
+                    +enc(userId)+"&order=created_at.desc&limit=50",null,null);
+            JSONArray rows=new JSONArray(raw);
+            runOnUiThread(()->{
+                content.removeView(loading);
+                if(rows.length()==0){LinearLayout c=card();c.addView(text("اعلان جدیدی وجود ندارد.",13,muted,false));return;}
+                for(int i=0;i<rows.length();i++){
+                    try{
+                        JSONObject n=rows.getJSONObject(i);LinearLayout c=card();
+                        c.addView(text(n.optString("title"),15,fg,true));gap(c,4);
+                        c.addView(text(n.optString("message"),12,muted,false));gap(c,7);
+                        c.addView(text(n.optString("created_at"),10,muted,false));
+                        if(n.isNull("read_at")){
+                            c.addView(button("علامت‌گذاری به‌عنوان خوانده‌شده",false,()->markNotification(n.optString("id"))));
+                        }
+                    }catch(Exception ignored){}
+                }
+            });
+        });
+    }
+
+    private void reviewRequest(String id,boolean approve) {
+        async(() -> {
+            JSONObject body=new JSONObject().put("p_request_id",id).put("p_approve",approve);
+            api("POST","/rest/v1/rpc/review_family_join_request",body,null);
+            runOnUiThread(()->showPage("admin"));
+        });
+    }
+
+    private void manageMember(JSONObject m) {
+        String target=m.optString("user_id");
+        String currentRole=m.optString("role","member");
+        new AlertDialog.Builder(this).setTitle(m.optString("display_name","عضو خانواده"))
+            .setItems(new String[]{"تبدیل به مدیر","تبدیل به عضو عادی","مسدودکردن حساب","رفع مسدودی"},(d,which)->{
+                String newRole=which==0?"admin":which==1?"member":currentRole;
+                String newStatus=which==2?"blocked":"approved";
+                async(()->{
+                    JSONObject body=new JSONObject().put("p_family_id",familyId).put("p_user_id",target)
+                        .put("p_new_role",newRole).put("p_new_status",newStatus);
+                    api("POST","/rest/v1/rpc/manage_family_member",body,null);
+                    runOnUiThread(()->showPage("members"));
+                });
+            }).show();
+    }
+
+    private void saveSettings(String welcome,String notice) {
+        async(() -> {
+            JSONObject body=new JSONObject().put("welcome_message",welcome.trim())
+                    .put("announcement_text",notice.trim()).put("updated_by",userId);
+            String response=api("PATCH","/rest/v1/family_settings?family_id=eq."+enc(familyId),body,"return=minimal");
+            welcomeMessage=welcome.trim();announcement=notice.trim();
+            runOnUiThread(()->{toast("تنظیمات ذخیره شد.");showPage("settings");});
+        });
+    }
+
+    private void showActivityLogs() {
+        new AlertDialog.Builder(this).setTitle("گزارش فعالیت")
+            .setMessage("گزارش زمان ورود و فعالیت‌ها در حال دریافت است.")
+            .setPositiveButton("نمایش", (d,w)->{
+                async(()->{
+                    String a=api("GET","/rest/v1/family_login_events?select=display_name,logged_at&family_id=eq."+enc(familyId)+"&order=logged_at.desc&limit=30",null,null);
+                    String b=api("GET","/rest/v1/family_activity_logs?select=event_type,created_at&family_id=eq."+enc(familyId)+"&order=created_at.desc&limit=30",null,null);
+                    JSONArray logins=new JSONArray(a), activities=new JSONArray(b);
+                    StringBuilder msg=new StringBuilder("ورودها:\n");
+                    for(int i=0;i<logins.length();i++){JSONObject x=logins.getJSONObject(i);msg.append(x.optString("display_name")).append(" • ").append(x.optString("logged_at")).append("\n");}
+                    msg.append("\nفعالیت‌ها:\n");
+                    for(int i=0;i<activities.length();i++){JSONObject x=activities.getJSONObject(i);msg.append(x.optString("event_type")).append(" • ").append(x.optString("created_at")).append("\n");}
+                    final String finalMsg=msg.toString();
+                    runOnUiThread(()->new AlertDialog.Builder(this).setTitle("گزارش خانواده").setMessage(finalMsg).setPositiveButton("بستن",null).show());
+                });
+            }).setNegativeButton("بستن",null).show();
+    }
+
+    private void markNotification(String id) {
+        async(() -> {
+            JSONObject body=new JSONObject().put("read_at",java.time.Instant.now().toString());
+            api("PATCH","/rest/v1/family_notifications?id=eq."+enc(id),body,"return=minimal");
+            runOnUiThread(()->showPage("notifications"));
+        });
+    }
+
+    private void chooseFile(String purpose) {
+        pickPurpose=purpose;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("music".equals(purpose)?"audio/*":"logo".equals(purpose)||"welcome".equals(purpose)?"image/*":"*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivityForResult(intent,PICK_FILE);}
+        catch(Exception e){toast("انتخاب فایل در دسترس نیست.");}
+    }
+
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==PICK_FILE && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
             Uri uri=data.getData();
-            try {
-                String mime=getContentResolver().getType(uri);
-                String ext=(mime==null?"":mime.contains("image")?".jpg":mime.contains("video")?".mp4":mime.contains("audio")?".audio":".file");
-                File out=new File(getFilesDir(),"family-file-"+System.currentTimeMillis()+ext);
-                try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream stream=new FileOutputStream(out)) {
-                    byte[] buf=new byte[8192];int n;while((n=in.read(buf))>0)stream.write(buf,0,n);
-                }
-                lastFile=out.getName();
-                Toast.makeText(this,"فایل در حافظه خصوصی برنامه ذخیره شد.",Toast.LENGTH_LONG).show();
-                show("files");
-            } catch(Exception e) {
-                Toast.makeText(this,"خواندن فایل انجام نشد.",Toast.LENGTH_LONG).show();
-            }
+            String purpose=pickPurpose;
+            async(() -> uploadSelected(uri,purpose));
         }
     }
-    @Override public void onBackPressed() {
-        if(!"home".equals(current)) show("home"); else super.onBackPressed();
+
+    private void uploadSelected(Uri uri,String purpose) throws Exception {
+        String original=getDisplayName(uri);
+        String mime=getContentResolver().getType(uri);
+        if(mime==null) mime="application/octet-stream";
+        long size=getFileSize(uri);
+        String safe=original.replaceAll("[^A-Za-z0-9._-]","_");
+        String path=familyId+"/"+userId+"/"+System.currentTimeMillis()+"_"+safe;
+        InputStream input=getContentResolver().openInputStream(uri);
+        if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
+        SupabaseApi.upload(path,input,size,mime,accessToken);
+        if("file".equals(purpose)||"music".equals(purpose)) {
+            JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
+                    .put("original_name",original).put("mime_type",mime).put("size_bytes",Math.max(size,0))
+                    .put("uploaded_by",userId);
+            api("POST","/rest/v1/family_files",record,"return=minimal");
+        }
+        if("music".equals(purpose)||"logo".equals(purpose)||"welcome".equals(purpose)) {
+            String key="music".equals(purpose)?"background_music_path":"logo".equals(purpose)?"family_logo_path":"welcome_image_path";
+            JSONObject patch=new JSONObject().put(key,path).put("updated_by",userId);
+            api("PATCH","/rest/v1/family_settings?family_id=eq."+enc(familyId),patch,"return=minimal");
+            if("music".equals(purpose)) musicPath=path;
+        }
+        String saved=original;
+        runOnUiThread(()->{toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("archive");});
+    }
+
+    private String getDisplayName(Uri uri) {
+        String name=null;
+        try(android.database.Cursor c=getContentResolver().query(uri,null,null,null,null)){
+            if(c!=null&&c.moveToFirst()){
+                int i=c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if(i>=0)name=c.getString(i);
+            }
+        }catch(Exception ignored){}
+        return name==null?"family-file":name;
+    }
+
+    private long getFileSize(Uri uri) {
+        try(android.database.Cursor c=getContentResolver().query(uri,null,null,null,null)){
+            if(c!=null&&c.moveToFirst()){
+                int i=c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                if(i>=0)return c.getLong(i);
+            }
+        }catch(Exception ignored){}
+        return -1;
+    }
+
+    private void downloadFile(String path,String name) {
+        async(() -> {
+            String signed=SupabaseApi.sign(path,accessToken);
+            runOnUiThread(()->{
+                try{
+                    DownloadManager manager=(DownloadManager)getSystemService(DOWNLOAD_SERVICE);
+                    DownloadManager.Request req=new DownloadManager.Request(Uri.parse(signed));
+                    req.setTitle(name);req.setDescription("دانلود فایل از GZ Family");
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name.replaceAll("[\\\\/:*?\"<>|]","_"));
+                    req.setAllowedOverMetered(true);req.setAllowedOverRoaming(false);
+                    manager.enqueue(req);toast("دانلود در پوشه Downloads شروع شد.");
+                }catch(Exception e){toast("شروع دانلود ممکن نشد.");}
+            });
+        });
+    }
+
+    private void confirmDelete(String id,String path,String name) {
+        new AlertDialog.Builder(this).setTitle("حذف فایل")
+            .setMessage("فقط فایل‌هایی که خودت بارگذاری کرده‌ای قابل حذف هستند. فایل «"+name+"» حذف شود؟")
+            .setNegativeButton("لغو",null).setPositiveButton("حذف",(d,w)->async(()->{
+                SupabaseApi.deleteObject(path,accessToken);
+                api("DELETE","/rest/v1/family_files?id=eq."+enc(id)+"&uploaded_by=eq."+enc(userId),null,null);
+                runOnUiThread(()->showPage("archive"));
+            })).show();
+    }
+
+    private void toggleMusic() {
+        if(musicEnabled){musicEnabled=false;prefs.edit().putBoolean("music_enabled",false).apply();stopMusic();showPage(currentPage);return;}
+        if(musicPath.isEmpty()){toast("مدیر خانواده هنوز موسیقی پس‌زمینه را انتخاب نکرده است.");return;}
+        musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();
+        startMusic();showPage(currentPage);
+    }
+
+    private void startMusic() {
+        if(!musicEnabled||musicPath.isEmpty()||musicStarting)return;
+        musicStarting=true;
+        async(() -> {
+            String signed=SupabaseApi.sign(musicPath,accessToken);
+            runOnUiThread(()->{
+                try{
+                    stopMusicPlayerOnly();
+                    mediaPlayer=new MediaPlayer();
+                    mediaPlayer.setDataSource(signed);
+                    mediaPlayer.setLooping(true);
+                    mediaPlayer.setVolume(musicVolume,musicVolume);
+                    mediaPlayer.setOnPreparedListener(mp->{musicStarting=false;if(musicEnabled)mp.start();});
+                    mediaPlayer.setOnErrorListener((mp,what,extra)->{musicStarting=false;toast("پخش موسیقی انجام نشد.");return true;});
+                    mediaPlayer.prepareAsync();
+                }catch(Exception e){musicStarting=false;toast("پخش موسیقی انجام نشد.");}
+            });
+        });
+    }
+
+    private void stopMusicPlayerOnly() {
+        musicStarting=false;
+        if(mediaPlayer!=null){try{mediaPlayer.stop();}catch(Exception ignored){}try{mediaPlayer.release();}catch(Exception ignored){}mediaPlayer=null;}
+    }
+    private void stopMusic(){stopMusicPlayerOnly();}
+    @Override protected void onStop(){super.onStop();stopMusic();}
+    @Override protected void onResume(){super.onResume();if(musicEnabled&&!musicPath.isEmpty())startMusic();}
+
+    private boolean isAdmin(){return "owner".equals(role)||"admin".equals(role);}
+    private String roleLabel(String r){return "owner".equals(r)?"مدیر اصلی":"admin".equals(r)?"مدیر":"عضو";}
+    private String shortId(String id){return id.length()>12?id.substring(0,8)+"…":id;}
+    private String formatSize(long size){
+        if(size<0)return "حجم نامشخص";
+        if(size<1024)return size+" بایت";
+        if(size<1024*1024)return String.format(Locale.US,"%.1f KB",size/1024f);
+        return String.format(Locale.US,"%.1f MB",size/(1024f*1024f));
+    }
+    private void copy(String value){
+        if(value==null||value.isEmpty()){toast("کدی برای کپی وجود ندارد.");return;}
+        ClipboardManager manager=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        manager.setPrimaryClip(ClipData.newPlainText("GZ Family",value));toast("کد دعوت کپی شد.");
+    }
+
+    private EditText field(String hint,int type){
+        EditText e=new EditText(this);e.setSingleLine(type!= (InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+        e.setHint(hint);e.setTextColor(fg);e.setHintTextColor(muted);e.setTextSize(14);
+        e.setInputType(type);e.setPadding(dp(13),dp(9),dp(13),dp(9));e.setBackground(shape(bg,12,light?Color.rgb(220,220,226):Color.rgb(58,56,51)));
+        e.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return e;
+    }
+    private TextView text(String value,int size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
+        t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        t.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));return t;
+    }
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+    private int dp(int value){return (int)(value*getResources().getDisplayMetrics().density+.5f);}
+    private GradientDrawable shape(int color,int radius,int stroke){
+        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;
+    }
+    private void gap(LinearLayout parent,int height){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(height)));}
+    private TextView button(String label,boolean primary,Runnable action){
+        TextView b=text(label,13,primary?(light?Color.WHITE:Color.rgb(20,20,22)):accent,true);
+        b.setGravity(Gravity.CENTER);b.setPadding(dp(14),dp(12),dp(14),dp(12));
+        b.setBackground(shape(primary?accent:panel,13,primary?accent:light?Color.rgb(232,207,207):Color.rgb(70,62,47)));
+        b.setOnClickListener(v->action.run());return b;
+    }
+    private LinearLayout card(){
+        LinearLayout c=column();c.setPadding(dp(15),dp(14),dp(15),dp(14));c.setBackground(shape(panel,17,light?Color.rgb(235,235,239):Color.rgb(43,42,39)));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);content.addView(c,p);return c;
+    }
+    private void title(String main,String sub){
+        content.addView(text(main,23,fg,true));gap(content,4);content.addView(text(sub,12,muted,false));gap(content,17);
+    }
+    private void toast(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+
+    @Override public void onBackPressed(){
+        if(!"home".equals(currentPage)&&!familyId.isEmpty()){showPage("home");}
+        else if(!familyId.isEmpty()){new AlertDialog.Builder(this).setMessage("از برنامه خارج شوی؟").setNegativeButton("ماندن",null).setPositiveButton("خروج", (d,w)->finish()).show();}
+        else super.onBackPressed();
+    }
+    @Override protected void onDestroy(){
+        stopMusic();worker.shutdownNow();super.onDestroy();
     }
 }
