@@ -3,6 +3,7 @@ package ir.gzfamily.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.app.ProgressDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -1071,11 +1072,25 @@ public class MainActivity extends Activity {
         if(requestCode==PICK_FILE && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
             Uri uri=data.getData();
             String purpose=pickPurpose;
-            async(() -> uploadSelected(uri,purpose));
+            String fileName=getDisplayName(uri);
+            long fileSize=getFileSize(uri);
+            ProgressDialog progress=new ProgressDialog(this);
+            progress.setTitle("در حال ارسال فایل");
+            progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+            progress.setIndeterminate(fileSize<=0);
+            progress.setMax(100);
+            progress.setProgress(0);
+            progress.setCancelable(false);
+            progress.setMessage(fileName+"\nآماده‌سازی ارسال…");
+            progress.show();
+            async(() -> {
+                try { uploadSelected(uri,purpose,progress,fileName,fileSize); }
+                catch(Exception e){ runOnUiThread(()->{if(progress.isShowing())progress.dismiss();toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
+            });
         }
     }
 
-    private void uploadSelected(Uri uri,String purpose) throws Exception {
+    private void uploadSelected(Uri uri,String purpose,ProgressDialog progress,String displayName,long totalBytes) throws Exception {
         String original=getDisplayName(uri);
         String mime=getContentResolver().getType(uri);
         if(mime==null) mime="application/octet-stream";
@@ -1084,7 +1099,12 @@ public class MainActivity extends Activity {
         String path=familyId+"/"+userId+"/"+System.currentTimeMillis()+"_"+safe;
         InputStream input=getContentResolver().openInputStream(uri);
         if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
-        SupabaseApi.upload(path,input,size,mime,accessToken);
+        SupabaseApi.upload(path,input,size,mime,accessToken,(sent,total)->runOnUiThread(()->{
+            if(!progress.isShowing())return;
+            if(total>0){int percent=(int)Math.min(100,(sent*100L)/total);progress.setIndeterminate(false);progress.setProgress(percent);
+                progress.setMessage(displayName+"\n"+formatSize(sent)+" از "+formatSize(total)+"  •  "+percent+"٪");}
+            else {progress.setIndeterminate(true);progress.setMessage(displayName+"\n"+formatSize(sent)+" ارسال شده");}
+        }));
         if(!"logo".equals(purpose)&&!"welcome".equals(purpose)&&!"music_track".equals(purpose)) {
             JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
                     .put("original_name",original).put("mime_type",mime).put("size_bytes",Math.max(size,0))
@@ -1106,7 +1126,7 @@ public class MainActivity extends Activity {
             if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
-        runOnUiThread(()->{archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
+        runOnUiThread(()->{if(progress.isShowing())progress.dismiss();archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
     }
 
     private String getDisplayName(Uri uri) {
