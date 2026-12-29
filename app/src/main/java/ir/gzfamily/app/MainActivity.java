@@ -499,7 +499,7 @@ public class MainActivity extends Activity {
         } else {
             form.addView(text(displayName.isEmpty()?"حساب خانوادگی":displayName,15,fg,true));gap(form,10);
         }
-        EditText pass=field("رمز مشترک خانواده (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText pass=field(registerMode?"رمز مشترک خانواده (حداقل ۱۰ نویسه)":"رمز حساب شما",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(pass);gap(form,14);
         final EditText finalName=name;
         form.addView(button(registerMode?"ساخت حساب":"ورود",true,()->{
@@ -518,7 +518,7 @@ public class MainActivity extends Activity {
         }));
         gap(form,12);
         form.addView(button(registerMode?"قبلاً حساب دارم؛ ورود":"حساب ندارم؛ ثبت‌نام",false,()->{registerMode=!registerMode;showAuth();}));
-        TextView note=text("مدیر خانواده رمز مشترک را تعیین می‌کند؛ اعضا با همان رمز و کد دعوت درخواست عضویت می‌دهند.",11,muted,false);
+        TextView note=text("مدیر رمز عضویت را تعیین می‌کند؛ اعضا برای اولین عضویت همان رمز و کد دعوت را وارد می‌کنند.",11,muted,false);
         note.setPadding(dp(22),dp(12),dp(22),dp(12)); root.addView(note);
     }
 
@@ -822,9 +822,9 @@ public class MainActivity extends Activity {
             family.addView(button("ذخیره تنظیمات",true,()->saveSettings(welcome.getText().toString(),announce.getText().toString())));
             gap(family,10);
             if("owner".equals(role)){
-                EditText sharedPasscode=field("رمز مشترک اعضا (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                EditText sharedPasscode=field("رمز عضویت اعضای جدید (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 family.addView(sharedPasscode);
-                gap(family,8);family.addView(button("تغییر رمز مشترک خانواده",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
+                gap(family,8);family.addView(button("تغییر رمز عضویت اعضای جدید",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
                 gap(family,10);
             }
             family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
@@ -844,7 +844,7 @@ public class MainActivity extends Activity {
             String encrypted=encryptForPrefs(passcode);
             if(encrypted.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
             prefs.edit().putString("family_passcode",encrypted).apply();
-            runOnUiThread(()->toast("رمز مشترک خانواده تغییر کرد."));
+            runOnUiThread(()->toast("رمز عضویت خانواده تغییر کرد."));
         });
     }
 
