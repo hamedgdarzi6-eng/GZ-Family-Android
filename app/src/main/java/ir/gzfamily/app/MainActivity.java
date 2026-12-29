@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
         userId = prefs.getString("user_id", "");
         userEmail = prefs.getString("email", "");
         displayName = prefs.getString("display_name", "");
+        registerMode = prefs.getString("saved_username", "").isEmpty();
         applyPalette();
         createNoticeChannel();
         Constraints notificationConstraints = new Constraints.Builder()
@@ -319,6 +320,7 @@ public class MainActivity extends Activity {
             JSONObject session = new JSONObject(raw);
             displayName = name.trim();
             saveSession(session);
+            prefs.edit().putString("saved_username",username.trim().toLowerCase(Locale.US)).apply();
             runOnUiThread(() -> loadContext());
         });
     }
@@ -329,7 +331,11 @@ public class MainActivity extends Activity {
             stopMusic();
             accessToken = ""; refreshToken = ""; userId = ""; userEmail = "";
             familyId = ""; familyName = ""; role = ""; inviteCode = "";
-            prefs.edit().clear().apply();
+            String savedUsername=prefs.getString("saved_username","");
+            String savedDisplayName=prefs.getString("display_name",displayName);
+            prefs.edit().clear().putString("saved_username",savedUsername)
+                .putString("display_name",savedDisplayName).apply();
+            registerMode=savedUsername.isEmpty();
             runOnUiThread(() -> showAuth());
         });
     }
@@ -459,15 +465,28 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,-2); fp.setMargins(dp(18),dp(10),dp(18),dp(12));root.addView(form,fp);
         form.addView(text(registerMode?"ساخت حساب خانوادگی":"ورود به GZ Family",19,fg,true));gap(form,14);
         EditText name = null;
-        if(registerMode){name=field("نام نمایشی",InputType.TYPE_CLASS_TEXT);form.addView(name);gap(form,10);}
-        EditText username=field("نام کاربری (انگلیسی)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);form.addView(username);gap(form,10);
-        EditText pass=field("کد شخصی ورود (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);form.addView(pass);gap(form,14);
+        if(registerMode){
+            name=field("اسم شما",InputType.TYPE_CLASS_TEXT);
+            form.addView(name);gap(form,10);
+        } else {
+            form.addView(text(displayName.isEmpty()?"حساب خانوادگی":displayName,15,fg,true));gap(form,10);
+        }
+        EditText pass=field("رمز ورود خانواده (از مدیر بگیر)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(pass);gap(form,14);
         final EditText finalName=name;
         form.addView(button(registerMode?"ساخت حساب":"ورود",true,()->{
-            String u=username.getText().toString().trim().toLowerCase(Locale.US), p=pass.getText().toString();
-            if(!u.matches("[a-z0-9._-]{3,24}")||p.length()<10){toast("نام کاربری ۳ تا ۲۴ نویسه انگلیسی و کد شخصی حداقل ۱۰ نویسه باشد.");return;}
-            if(registerMode){String n=finalName.getText().toString().trim();if(n.length()<2){toast("نام نمایشی را وارد کن.");return;}signUp(n,u,p);}
-            else signIn(u,p);
+            String p=pass.getText().toString();
+            if(p.length()<10){toast("رمز ورود باید حداقل ۱۰ نویسه باشد.");return;}
+            if(registerMode){
+                String n=finalName.getText().toString().trim();
+                if(n.length()<2){toast("اسم شما را وارد کن.");return;}
+                String generatedUsername="u"+UUID.randomUUID().toString().replace("-","").substring(0,20);
+                signUp(n,generatedUsername,p);
+            } else {
+                String savedUsername=prefs.getString("saved_username","");
+                if(savedUsername.isEmpty()){registerMode=true;showAuth();return;}
+                signIn(savedUsername,p);
+            }
         }));
         gap(form,12);
         form.addView(button(registerMode?"قبلاً حساب دارم؛ ورود":"حساب ندارم؛ ثبت‌نام",false,()->{registerMode=!registerMode;showAuth();}));
