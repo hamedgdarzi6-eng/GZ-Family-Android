@@ -30,6 +30,8 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.animation.ObjectAnimator;
+import android.view.animation.LinearInterpolator;
 import android.webkit.MimeTypeMap;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -77,6 +79,9 @@ public class MainActivity extends Activity {
     private boolean musicStarting;
     private float musicVolume = 0.55f;
     private MediaPlayer mediaPlayer;
+    private ObjectAnimator recordAnimator;
+    private String activeMusicPath = "", activeTrackTitle = "", activeTrackId = "";
+    private JSONArray musicTracks = new JSONArray();
     private android.content.SharedPreferences prefs;
 
     private String accessToken = "";
@@ -591,12 +596,15 @@ public class MainActivity extends Activity {
         switch(page){
             case "home": buildHome();break;
             case "archive": buildArchive();break;
+            case "music": buildMusicLibrary();break;
+            case "music_player": buildMusicPlayer();break;
             case "members": buildMembers();break;
             case "admin": buildAdmin();break;
             case "settings": buildSettings();break;
             case "notifications": buildNotifications();break;
             default: buildHome();
         }
+        if (!"music_player".equals(page)) {
         // Compact Samsung-inspired music dock, anchored directly above bottom navigation.
         LinearLayout music=row();music.setGravity(Gravity.CENTER_VERTICAL);
         music.setPadding(dp(12),dp(9),dp(12),dp(9));
@@ -609,14 +617,16 @@ public class MainActivity extends Activity {
         musicInfo.addView(text("موسیقی خانواده",13,fg,true));
         musicInfo.addView(text(musicEnabled?"در حال پخش در پس‌زمینه":"برای پخش، دکمه را بزن",10,muted,false));
         music.addView(musicInfo,new LinearLayout.LayoutParams(0,-2,1));
+        music.setOnClickListener(v -> showPage("music_player"));
         TextView musicAction=text(musicEnabled?"Ⅱ":"▶",19,light?Color.WHITE:Color.rgb(28,25,19),true);
         musicAction.setGravity(Gravity.CENTER);musicAction.setBackground(shape(accent,16,accent));
         musicAction.setOnClickListener(v->toggleMusic());
         music.addView(musicAction,new LinearLayout.LayoutParams(dp(48),dp(42)));
         LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);
         mp.setMargins(dp(12),dp(5),dp(12),dp(8));root.addView(music,mp);
+        }
         LinearLayout nav=row();nav.setPadding(dp(4),dp(5),dp(4),dp(5));nav.setBackgroundColor(light?Color.WHITE:Color.rgb(15,16,19));
-        addNav(nav,"خانه","home");addNav(nav,"آرشیو","archive");addNav(nav,"اعضا","members");
+        addNav(nav,"خانه","home");addNav(nav,"آرشیو","archive");addNav(nav,"موسیقی","music");addNav(nav,"اعضا","members");
         if(isAdmin()) addNav(nav,"مدیریت","admin");
         addNav(nav,"تنظیمات","settings");addNav(nav,"اعلان","notifications");
         root.addView(nav);
@@ -673,7 +683,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildArchive() {
-        title("آرشیو خانوادگی","عکس‌ها، ویدئوها، اسناد و موسیقی خانواده");
+        title("آرشیو خانوادگی","عکس‌ها، ویدئوها و اسناد خانواده");
         LinearLayout upload=card();upload.addView(text("افزودن به آرشیو",17,fg,true));gap(upload,7);
         upload.addView(text("فایل‌ها با کیفیت اصلی ذخیره می‌شوند.",12,muted,false));gap(upload,10);
         LinearLayout first=row();
@@ -683,9 +693,7 @@ public class MainActivity extends Activity {
         first.addView(videoButton,videoParams);upload.addView(first);gap(upload,7);
         LinearLayout second=row();
         second.addView(button("افزودن سند",false,()->chooseFile("document")),new LinearLayout.LayoutParams(0,-2,1));
-        TextView audioButton=button("افزودن موسیقی",false,()->chooseFile("audio"));
-        LinearLayout.LayoutParams audioParams=new LinearLayout.LayoutParams(0,-2,1);audioParams.setMargins(dp(6),0,0,0);
-        second.addView(audioButton,audioParams);upload.addView(second);gap(upload,7);
+        second.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")),new LinearLayout.LayoutParams(0,-2,1));upload.addView(second);gap(upload,7);
         upload.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")));
 
         LinearLayout filters=row();filters.setPadding(0,dp(2),0,dp(8));
@@ -693,7 +701,6 @@ public class MainActivity extends Activity {
         addArchiveFilter(filters,"عکس‌ها","image");
         addArchiveFilter(filters,"ویدئوها","video");
         addArchiveFilter(filters,"اسناد","document");
-        addArchiveFilter(filters,"موسیقی","audio");
         content.addView(filters);
 
         TextView loading=text("در حال دریافت فهرست فایل‌ها…",12,muted,false);content.addView(loading);
@@ -731,7 +738,8 @@ public class MainActivity extends Activity {
         String mime=item.optString("mime_type","").toLowerCase(Locale.US);
         if("image".equals(archiveFilter)) return mime.startsWith("image/");
         if("video".equals(archiveFilter)) return mime.startsWith("video/");
-        if("audio".equals(archiveFilter)) return mime.startsWith("audio/");
+        if("audio".equals(archiveFilter)) return false;
+        if(mime.startsWith("audio/")) return false;
         return !mime.startsWith("image/")&&!mime.startsWith("video/")&&!mime.startsWith("audio/");
     }
 
@@ -749,6 +757,83 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(7),0,0,0);actions.addView(del,p);
         }
         c.addView(actions);
+    }
+
+
+    private void buildMusicLibrary(){
+        title("موسیقی خانواده","کتابخانه اختصاصی آهنگ‌ها؛ جدا از آرشیو فایل‌ها");
+        if(isAdmin()){
+            LinearLayout admin=card();admin.addView(text("مدیریت کتابخانه",16,fg,true));gap(admin,7);
+            admin.addView(text("افزودن آهنگ، ویرایش نام و حذف آهنگ‌ها",12,muted,false));gap(admin,9);
+            admin.addView(button("＋ افزودن موسیقی جدید",true,()->chooseFile("music_track")));
+        }
+        LinearLayout list=card();list.addView(text("همه موسیقی‌ها",16,fg,true));gap(list,8);
+        TextView loading=text("در حال دریافت آهنگ‌ها…",12,muted,false);list.addView(loading);
+        async(()->{
+            String raw=api("GET","/rest/v1/family_music_tracks?select=id,storage_path,title,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."+enc(familyId)+"&order=created_at.desc&limit=200",null,null);
+            musicTracks=new JSONArray(raw);
+            runOnUiThread(()->{
+                list.removeView(loading);
+                if(musicTracks.length()==0){list.addView(text("هنوز آهنگی اضافه نشده است.",13,muted,false));return;}
+                for(int i=0;i<musicTracks.length();i++){
+                    JSONObject t=musicTracks.optJSONObject(i);if(t==null)continue;
+                    String id=t.optString("id"),name=t.optString("title","موسیقی"),path=t.optString("storage_path"),mime=t.optString("mime_type","audio/mpeg");
+                    LinearLayout item=column();item.setPadding(dp(10),dp(10),dp(10),dp(10));item.setBackground(shape(bg,15,light?Color.rgb(232,222,222):Color.rgb(61,54,43)));
+                    item.addView(text("♫  "+name,14,fg,true));gap(item,3);item.addView(text(formatSize(t.optLong("size_bytes",0))+"  •  "+mime,10,muted,false));gap(item,8);
+                    LinearLayout actions=row();actions.addView(button("پخش",true,()->playTrack(t)),new LinearLayout.LayoutParams(0,-2,1));
+                    TextView dl=button("دانلود",false,()->downloadFile(path,name,mime));LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,-2,1);dlp.setMargins(dp(5),0,0,0);actions.addView(dl,dlp);
+                    if(isAdmin()){TextView edit=button("ویرایش نام",false,()->editMusicTrack(t));LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(0,-2,1);ep.setMargins(dp(5),0,0,0);actions.addView(edit,ep);}
+                    item.addView(actions);
+                    if(isAdmin()){gap(item,7);item.addView(button("حذف از کتابخانه",false,()->deleteMusicTrack(t)));}
+                    LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.bottomMargin=dp(8);list.addView(item,ip);
+                }
+            });
+        });
+    }
+
+    private void playTrack(JSONObject t){
+        activeTrackId=t.optString("id");activeMusicPath=t.optString("storage_path");activeTrackTitle=t.optString("title","موسیقی");
+        musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();stopMusicPlayerOnly();startMusic();showPage("music_player");
+    }
+
+    private void buildMusicPlayer(){
+        content.setGravity(Gravity.CENTER_HORIZONTAL);title("پخش‌کننده موسیقی","GZ FAMILY • MUSIC PLAYER");
+        LinearLayout art=column();art.setGravity(Gravity.CENTER);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,dp(270));content.addView(art,ap);
+        TextView disc=text("♫",76,Color.WHITE,true);disc.setGravity(Gravity.CENTER);disc.setBackground(shape(Color.rgb(35,36,42),150,accent));art.addView(disc,new LinearLayout.LayoutParams(dp(220),dp(220)));
+        if(musicEnabled){recordAnimator=ObjectAnimator.ofFloat(disc,"rotation",0f,360f);recordAnimator.setDuration(14000);recordAnimator.setInterpolator(new LinearInterpolator());recordAnimator.setRepeatCount(ObjectAnimator.INFINITE);recordAnimator.start();}
+        gap(content,12);content.addView(text(activeTrackTitle.isEmpty()?"هنوز آهنگی انتخاب نشده":activeTrackTitle,19,fg,true));gap(content,4);
+        content.addView(text("موسیقی خانواده",11,muted,false));gap(content,20);
+        LinearLayout controls=row();controls.setGravity(Gravity.CENTER);controls.addView(button("قبلی",false,()->stepMusic(-1)));
+        TextView play=button(musicEnabled?"Ⅱ":"▶",true,()->toggleMusic());LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(82),dp(62));pp.setMargins(dp(12),0,dp(12),0);controls.addView(play,pp);
+        controls.addView(button("بعدی",false,()->stepMusic(1)));content.addView(controls);gap(content,18);
+        content.addView(button("دانلود این آهنگ",false,()->{if(!activeMusicPath.isEmpty())downloadFile(activeMusicPath,activeTrackTitle+".mp3","audio/mpeg");else toast("ابتدا یک آهنگ انتخاب کن.");}));gap(content,8);
+        content.addView(button("فهرست همه آهنگ‌ها",false,()->showPage("music")));
+    }
+
+    private void stepMusic(int delta){
+        if(musicTracks.length()==0){showPage("music");return;}int index=-1;
+        for(int i=0;i<musicTracks.length();i++){JSONObject t=musicTracks.optJSONObject(i);if(t!=null&&activeTrackId.equals(t.optString("id"))){index=i;break;}}
+        int next=index<0?0:(index+delta+musicTracks.length())%musicTracks.length();playTrack(musicTracks.optJSONObject(next));
+    }
+
+    private void editMusicTrack(JSONObject t){
+        EditText name=field("نام آهنگ",InputType.TYPE_CLASS_TEXT);name.setText(t.optString("title"));
+        new AlertDialog.Builder(this).setTitle("ویرایش نام آهنگ").setView(name).setNegativeButton("لغو",null).setPositiveButton("ذخیره",(d,w)->async(()->{
+            String value=name.getText().toString().trim();if(value.isEmpty())throw new Exception("نام آهنگ خالی است.");
+            JSONObject patch=new JSONObject().put("title",value).put("updated_at",utcNow());
+            api("PATCH","/rest/v1/family_music_tracks?id=eq."+enc(t.optString("id"))+"&family_id=eq."+enc(familyId),patch,"return=minimal");
+            runOnUiThread(()->showPage("music"));
+        })).show();
+    }
+
+    private void deleteMusicTrack(JSONObject t){
+        String id=t.optString("id"),path=t.optString("storage_path"),name=t.optString("title");
+        new AlertDialog.Builder(this).setTitle("حذف آهنگ").setMessage("«"+name+"» از کتابخانه موسیقی حذف شود؟").setNegativeButton("لغو",null).setPositiveButton("حذف",(d,w)->async(()->{
+            SupabaseApi.deleteObject(path,accessToken);
+            api("DELETE","/rest/v1/family_music_tracks?id=eq."+enc(id)+"&family_id=eq."+enc(familyId),null,null);
+            if(id.equals(activeTrackId)){activeTrackId="";activeTrackTitle="";activeMusicPath="";musicEnabled=false;stopMusicPlayerOnly();prefs.edit().putBoolean("music_enabled",false).apply();}
+            runOnUiThread(()->showPage("music"));
+        })).show();
     }
 
     private void buildMembers() {
@@ -841,7 +926,7 @@ public class MainActivity extends Activity {
                 gap(family,8);family.addView(button("تغییر رمز عضویت اعضای جدید",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
                 gap(family,10);
             }
-            family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
+            family.addView(button("مدیریت کتابخانه موسیقی",false,()->showPage("music")));
         }
         LinearLayout account=card();account.addView(text("حساب",16,fg,true));gap(account,7);
         account.addView(text(userEmail,12,muted,false));gap(account,10);
@@ -993,11 +1078,17 @@ public class MainActivity extends Activity {
         InputStream input=getContentResolver().openInputStream(uri);
         if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
         SupabaseApi.upload(path,input,size,mime,accessToken);
-        if(!"logo".equals(purpose)&&!"welcome".equals(purpose)) {
+        if(!"logo".equals(purpose)&&!"welcome".equals(purpose)&&!"music_track".equals(purpose)) {
             JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
                     .put("original_name",original).put("mime_type",mime).put("size_bytes",Math.max(size,0))
                     .put("uploaded_by",userId);
             api("POST","/rest/v1/family_files",record,"return=minimal");
+        }
+        if("music_track".equals(purpose)) {
+            String trackTitle=original.replaceFirst("(?i)\\\\.[a-z0-9]{2,5}$","");
+            JSONObject track=new JSONObject().put("family_id",familyId).put("storage_path",path).put("title",trackTitle)
+                .put("mime_type",mime).put("size_bytes",Math.max(size,0)).put("uploaded_by",userId);
+            api("POST","/rest/v1/family_music_tracks",track,"return=minimal");
         }
         if("music".equals(purpose)||"logo".equals(purpose)||"welcome".equals(purpose)) {
             String key="music".equals(purpose)?"background_music_path":"logo".equals(purpose)?"family_logo_path":"welcome_image_path";
@@ -1008,7 +1099,7 @@ public class MainActivity extends Activity {
             if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
-        runOnUiThread(()->{archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("archive");});
+        runOnUiThread(()->{archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
     }
 
     private String getDisplayName(Uri uri) {
@@ -1118,6 +1209,10 @@ public class MainActivity extends Activity {
     }
 
     private void toggleMusic() {
+        if(!activeMusicPath.isEmpty()){
+            if(musicEnabled){musicEnabled=false;prefs.edit().putBoolean("music_enabled",false).apply();stopMusic();showPage(currentPage);return;}
+            musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();startMusic();showPage(currentPage);return;
+        }
         if(musicEnabled){musicEnabled=false;prefs.edit().putBoolean("music_enabled",false).apply();stopMusic();showPage(currentPage);return;}
         if(musicPath.isEmpty()){toast("مدیر خانواده هنوز موسیقی پس‌زمینه را انتخاب نکرده است.");return;}
         musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();
@@ -1125,10 +1220,11 @@ public class MainActivity extends Activity {
     }
 
     private void startMusic() {
-        if(!musicEnabled||musicPath.isEmpty()||musicStarting)return;
+        String source=activeMusicPath.isEmpty()?musicPath:activeMusicPath;
+        if(!musicEnabled||source.isEmpty()||musicStarting)return;
         musicStarting=true;
         async(() -> {
-            String signed=SupabaseApi.sign(musicPath,accessToken);
+            String signed=SupabaseApi.sign(source,accessToken);
             runOnUiThread(()->{
                 try{
                     stopMusicPlayerOnly();
@@ -1303,6 +1399,6 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        stopMusic();worker.shutdownNow();super.onDestroy();
+        stopMusic();if(recordAnimator!=null)recordAnimator.cancel();worker.shutdownNow();super.onDestroy();
     }
 }
