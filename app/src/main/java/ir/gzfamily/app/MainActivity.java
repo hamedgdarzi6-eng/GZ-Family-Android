@@ -196,6 +196,9 @@ public class MainActivity extends Activity {
         if (s.contains("Administrator access required")) return "این بخش فقط برای مدیر خانواده است.";
         if (s.contains("Only the family owner")) return "این کار فقط در اختیار مدیر اصلی است.";
         if (s.contains("blocked from this family")) return "این حساب از خانواده مسدود شده است.";
+        if (s.contains("Invalid family access code")) return "رمز مشترک خانواده درست نیست.";
+        if (s.contains("Family access code must be")) return "رمز خانواده باید حداقل ۱۰ نویسه باشد.";
+        if (s.contains("Only the family owner can set")) return "فقط مدیر اصلی می‌تواند رمز خانواده را تغییر دهد.";
         if (s.contains("HTTP 401")) return "نشست ورود منقضی شده است؛ دوباره وارد شو.";
         if (s.contains("HTTP 403")) return "برای این کار دسترسی نداری.";
         if (s.contains("HTTP 404")) return "این بخش هنوز در سرور آماده نیست.";
@@ -307,6 +310,9 @@ public class MainActivity extends Activity {
             String raw = SupabaseApi.call("POST","/functions/v1/gz-family-auth",body,null,null);
             JSONObject session = new JSONObject(raw);
             saveSession(session);
+            String encryptedPasscode=encryptForPrefs(password);
+            if(encryptedPasscode.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
+            prefs.edit().putString("family_passcode",encryptedPasscode).apply();
             runOnUiThread(() -> loadContext());
         });
     }
@@ -320,7 +326,10 @@ public class MainActivity extends Activity {
             JSONObject session = new JSONObject(raw);
             displayName = name.trim();
             saveSession(session);
-            prefs.edit().putString("saved_username",username.trim().toLowerCase(Locale.US)).apply();
+            String encryptedPasscode=encryptForPrefs(password);
+            if(encryptedPasscode.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
+            prefs.edit().putString("saved_username",username.trim().toLowerCase(Locale.US))
+                .putString("family_passcode",encryptedPasscode).apply();
             runOnUiThread(() -> loadContext());
         });
     }
@@ -425,6 +434,10 @@ public class MainActivity extends Activity {
             JSONObject setting = new JSONObject().put("family_id",id).put("updated_by",userId)
                     .put("welcome_message","به خانواده خوش آمدید");
             api("POST","/rest/v1/family_settings",setting,"return=minimal");
+            String familyPasscode=readSecurePref("family_passcode");
+            if(familyPasscode.isEmpty()) throw new Exception("رمز ورود خانواده پیدا نشد؛ دوباره وارد حساب شو.");
+            JSONObject passcodeBody=new JSONObject().put("p_family_id",id).put("p_passcode",familyPasscode);
+            api("POST","/rest/v1/rpc/set_family_join_passcode",passcodeBody,null);
             familyId=id; role="owner"; memberStatus="approved"; familyName=name.trim(); inviteCode=code;
             welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath=""; familyLogoPath=""; welcomeImagePath="";
             recordVisit();
@@ -442,8 +455,11 @@ public class MainActivity extends Activity {
 
     private void requestJoin(String code, String name, String method) {
         async(() -> {
+            String accessCode=readSecurePref("family_passcode");
+            if(accessCode.isEmpty()) throw new Exception("رمز ورود خانواده پیدا نشد؛ دوباره وارد حساب شو.");
             JSONObject body = new JSONObject().put("p_invite_code",code.trim())
-                    .put("p_display_name",name.trim()).put("p_invite_method",method);
+                    .put("p_display_name",name.trim()).put("p_invite_method",method)
+                    .put("p_access_code",accessCode);
             api("POST","/rest/v1/rpc/request_family_join",body,null);
             displayName=name.trim();
             prefs.edit().putString("display_name",displayName).apply();
@@ -751,11 +767,29 @@ public class MainActivity extends Activity {
             EditText welcome=field("پیام خوش‌آمد",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);welcome.setText(welcomeMessage);family.addView(welcome);gap(family,8);
             EditText announce=field("اطلاعیه خانواده",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);announce.setText(announcement);family.addView(announce);gap(family,10);
             family.addView(button("ذخیره تنظیمات",true,()->saveSettings(welcome.getText().toString(),announce.getText().toString())));
+            gap(family,10);
+            EditText sharedPasscode=field("رمز مشترک اعضا (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            family.addView(sharedPasscode);
+            gap(family,8);family.addView(button("تغییر رمز مشترک خانواده",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
             gap(family,10);family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
         }
         LinearLayout account=card();account.addView(text("حساب",16,fg,true));gap(account,7);
         account.addView(text(userEmail,12,muted,false));gap(account,10);
         account.addView(button("خروج از حساب",false,()->logout()));
+    }
+
+    private void saveFamilyPasscode(String passcode) {
+        if(passcode==null||passcode.length()<10||passcode.length()>128){
+            toast("رمز مشترک باید بین ۱۰ تا ۱۲۸ نویسه باشد.");return;
+        }
+        async(() -> {
+            JSONObject body=new JSONObject().put("p_family_id",familyId).put("p_passcode",passcode);
+            api("POST","/rest/v1/rpc/set_family_join_passcode",body,null);
+            String encrypted=encryptForPrefs(passcode);
+            if(encrypted.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
+            prefs.edit().putString("family_passcode",encrypted).apply();
+            runOnUiThread(()->toast("رمز مشترک خانواده تغییر کرد."));
+        });
     }
 
     private void buildNotifications() {
