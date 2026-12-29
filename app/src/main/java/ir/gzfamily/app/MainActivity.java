@@ -1004,6 +1004,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (familyId.isEmpty() || accessToken.isEmpty()) return;
             async(() -> {
+                synchronized (FamilyNotificationWorker.class) {
                 String raw = api("GET", "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
                     + enc(userId) + "&order=created_at.desc&limit=8", null, null);
                 JSONArray rows = new JSONArray(raw);
@@ -1029,6 +1030,7 @@ public class MainActivity extends Activity {
                         lastNoticeId = rows.getJSONObject(0).optString("id", lastNoticeId);
                         prefs.edit().putString("last_notice_id", lastNoticeId).apply();
                     }
+                }
                 }
             });
             noticeHandler.postDelayed(this, 60000);
