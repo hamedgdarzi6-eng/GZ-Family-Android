@@ -1071,7 +1071,7 @@ public class MainActivity extends Activity {
     }
     private void stopMusic(){stopMusicPlayerOnly();}
     @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
-    @Override protected void onResume(){super.onResume();if(!familyId.isEmpty()){startNotificationPolling();refreshFamilySettings();}if(musicEnabled&&!musicPath.isEmpty())startMusic();}
+    @Override protected void onResume(){super.onResume();lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;if(!familyId.isEmpty()){startNotificationPolling();refreshFamilySettings();}if(musicEnabled&&!musicPath.isEmpty())startMusic();}
 
     private boolean isAdmin(){return "owner".equals(role)||"admin".equals(role);}
     private String roleLabel(String r){return "owner".equals(r)?"مدیر اصلی":"admin".equals(r)?"مدیر":"عضو";}
