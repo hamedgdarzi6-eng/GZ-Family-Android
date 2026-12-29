@@ -37,6 +37,12 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.work.Constraints;
+import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.PeriodicWorkRequest;
+import androidx.work.WorkManager;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.InputStream;
@@ -117,6 +123,13 @@ public class MainActivity extends Activity {
         displayName = prefs.getString("display_name", "");
         applyPalette();
         createNoticeChannel();
+        Constraints notificationConstraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build();
+        PeriodicWorkRequest notificationWork = new PeriodicWorkRequest.Builder(
+                FamilyNotificationWorker.class, 15, TimeUnit.MINUTES)
+                .setConstraints(notificationConstraints).build();
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "gz_family_notification_sync", ExistingPeriodicWorkPolicy.KEEP, notificationWork);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 733);
         }
