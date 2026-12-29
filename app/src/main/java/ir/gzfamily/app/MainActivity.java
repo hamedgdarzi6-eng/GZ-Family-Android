@@ -624,7 +624,7 @@ public class MainActivity extends Activity {
         LinearLayout c=card();c.addView(text(name,14,fg,true));gap(c,4);
         c.addView(text(mime+"   •   "+formatSize(size),11,muted,false));gap(c,9);
         LinearLayout actions=row();
-        TextView download=button("دانلود",true,()->downloadFile(path,name));
+        TextView download=button("دانلود",true,()->downloadFile(path,name,mime));
         actions.addView(download,new LinearLayout.LayoutParams(0,-2,1));
         if(userId.equals(uploader)){
             TextView del=button("حذف فایل من",false,()->confirmDelete(id,path,name));
@@ -912,7 +912,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void downloadFile(String path,String name) {
+    private void downloadFile(String path,String name,String mime) {
         async(() -> {
             String signed=SupabaseApi.sign(path,accessToken);
             runOnUiThread(()->{
@@ -921,9 +921,14 @@ public class MainActivity extends Activity {
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(signed));
                     req.setTitle(name);req.setDescription("دانلود فایل از GZ Family");
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,name.replaceAll("[\\\\/:*?\"<>|]","_"));
+                    String folder=Environment.DIRECTORY_DOWNLOADS;
+                    String destination="پوشه دانلودها";
+                    if(mime!=null&&mime.startsWith("image/")){folder=Environment.DIRECTORY_PICTURES;destination="گالری تصاویر";}
+                    else if(mime!=null&&mime.startsWith("video/")){folder=Environment.DIRECTORY_MOVIES;destination="گالری ویدئوها";}
+                    else if(mime!=null&&mime.startsWith("audio/")){folder=Environment.DIRECTORY_MUSIC;destination="موسیقی";}
+                    req.setDestinationInExternalPublicDir(folder,name.replaceAll("[\\\\/:*?\"<>|]","_"));
                     req.setAllowedOverMetered(true);req.setAllowedOverRoaming(false);
-                    manager.enqueue(req);toast("دانلود در پوشه Downloads شروع شد.");
+                    manager.enqueue(req);toast("دانلود شروع شد؛ پس از تکمیل در "+destination+" قرار می‌گیرد.");
                 }catch(Exception e){toast("شروع دانلود ممکن نشد.");}
             });
         });
