@@ -310,9 +310,11 @@ public class MainActivity extends Activity {
             String raw = SupabaseApi.call("POST","/functions/v1/gz-family-auth",body,null,null);
             JSONObject session = new JSONObject(raw);
             saveSession(session);
-            String encryptedPasscode=encryptForPrefs(password);
-            if(encryptedPasscode.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
-            prefs.edit().putString("family_passcode",encryptedPasscode).apply();
+            if(readSecurePref("family_passcode").isEmpty()){
+                String encryptedPasscode=encryptForPrefs(password);
+                if(encryptedPasscode.isEmpty()) throw new Exception("ذخیره امن رمز خانواده انجام نشد.");
+                prefs.edit().putString("family_passcode",encryptedPasscode).apply();
+            }
             runOnUiThread(() -> loadContext());
         });
     }
@@ -342,8 +344,17 @@ public class MainActivity extends Activity {
             familyId = ""; familyName = ""; role = ""; inviteCode = "";
             String savedUsername=prefs.getString("saved_username","");
             String savedDisplayName=prefs.getString("display_name",displayName);
+            String savedFamilyPasscode=prefs.getString("family_passcode","");
+            String savedNoticeId=prefs.getString("last_notice_id","");
+            boolean savedLight=prefs.getBoolean("light_theme",false);
+            int savedMusicVolume=prefs.getInt("music_volume",55);
             prefs.edit().clear().putString("saved_username",savedUsername)
-                .putString("display_name",savedDisplayName).apply();
+                .putString("display_name",savedDisplayName)
+                .putString("family_passcode",savedFamilyPasscode)
+                .putString("last_notice_id",savedNoticeId)
+                .putBoolean("light_theme",savedLight)
+                .putInt("music_volume",savedMusicVolume).apply();
+            lastNoticeId=savedNoticeId;noticeBaselineReady=!savedNoticeId.isEmpty();
             registerMode=savedUsername.isEmpty();
             runOnUiThread(() -> showAuth());
         });
