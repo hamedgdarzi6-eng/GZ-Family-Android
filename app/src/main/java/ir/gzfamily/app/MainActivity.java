@@ -597,11 +597,24 @@ public class MainActivity extends Activity {
             case "notifications": buildNotifications();break;
             default: buildHome();
         }
-        LinearLayout music=row();music.setPadding(dp(14),dp(8),dp(14),dp(8));music.setBackground(shape(panel,14,accent));
-        TextView musicLabel=text(musicEnabled?"موسیقی خانواده: روشن":"موسیقی خانواده: خاموش",12,fg,true);
-        music.addView(musicLabel,new LinearLayout.LayoutParams(0,-2,1));
-        music.addView(button(musicEnabled?"خاموش":"پخش",true,()->toggleMusic()));
-        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);mp.setMargins(dp(12),dp(3),dp(12),dp(5));root.addView(music,mp);
+        // Compact Samsung-inspired music dock, anchored directly above bottom navigation.
+        LinearLayout music=row();music.setGravity(Gravity.CENTER_VERTICAL);
+        music.setPadding(dp(12),dp(9),dp(12),dp(9));
+        music.setBackground(shape(panel,20,light?Color.rgb(224,224,230):Color.rgb(76,65,43)));
+        TextView musicIcon=text("♫",23,accent,true);musicIcon.setGravity(Gravity.CENTER);
+        musicIcon.setBackground(shape(light?Color.rgb(255,239,239):Color.rgb(48,40,27),14,light?Color.rgb(245,220,220):Color.rgb(93,77,47)));
+        music.addView(musicIcon,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        LinearLayout musicInfo=column();musicInfo.setGravity(Gravity.CENTER_VERTICAL);
+        musicInfo.setPadding(dp(11),0,dp(8),0);
+        musicInfo.addView(text("موسیقی خانواده",13,fg,true));
+        musicInfo.addView(text(musicEnabled?"در حال پخش در پس‌زمینه":"برای پخش، دکمه را بزن",10,muted,false));
+        music.addView(musicInfo,new LinearLayout.LayoutParams(0,-2,1));
+        TextView musicAction=text(musicEnabled?"Ⅱ":"▶",19,light?Color.WHITE:Color.rgb(28,25,19),true);
+        musicAction.setGravity(Gravity.CENTER);musicAction.setBackground(shape(accent,16,accent));
+        musicAction.setOnClickListener(v->toggleMusic());
+        music.addView(musicAction,new LinearLayout.LayoutParams(dp(48),dp(42)));
+        LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);
+        mp.setMargins(dp(12),dp(5),dp(12),dp(8));root.addView(music,mp);
         LinearLayout nav=row();nav.setPadding(dp(4),dp(5),dp(4),dp(5));nav.setBackgroundColor(light?Color.WHITE:Color.rgb(15,16,19));
         addNav(nav,"خانه","home");addNav(nav,"آرشیو","archive");addNav(nav,"اعضا","members");
         if(isAdmin()) addNav(nav,"مدیریت","admin");
