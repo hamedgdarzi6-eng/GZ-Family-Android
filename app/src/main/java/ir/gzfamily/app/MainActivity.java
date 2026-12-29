@@ -1041,7 +1041,7 @@ public class MainActivity extends Activity {
 
     private void chooseFile(String purpose) {
         pickPurpose=purpose;
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        Intent intent=new Intent(Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         if("music".equals(purpose)||"audio".equals(purpose)||"music_track".equals(purpose)) intent.setType("audio/*");
         else if("image".equals(purpose)||"logo".equals(purpose)||"welcome".equals(purpose)) intent.setType("image/*");
@@ -1062,7 +1062,7 @@ public class MainActivity extends Activity {
             });
         } else intent.setType("*/*");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivityForResult(intent,PICK_FILE);}
+        try{startActivityForResult(Intent.createChooser(intent,"انتخاب فایل از برنامه دلخواه"),PICK_FILE);}
         catch(Exception e){toast("انتخاب فایل در دسترس نیست.");}
     }
 
