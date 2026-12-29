@@ -1,0 +1,9 @@
+drop policy if exists "permanent accounts only" on public.families;
+drop policy if exists "permanent accounts only" on public.family_activity_logs;
+drop policy if exists "permanent accounts only" on public.family_files;
+drop policy if exists "permanent accounts only" on public.family_join_requests;
+drop policy if exists "permanent accounts only" on public.family_login_events;
+drop policy if exists "permanent accounts only" on public.family_members;
+drop policy if exists "permanent accounts only" on public.family_notifications;
+drop policy if exists "permanent accounts only" on public.family_settings;
+drop policy if exists "permanent accounts only" on storage.objects;
