@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("gz_family_native", MODE_PRIVATE);
         lastNoticeId = prefs.getString("last_notice_id", "");
-        noticeBaselineReady = !lastNoticeId.isEmpty();
+        noticeBaselineReady = true;
         light = prefs.getBoolean("light_theme", false);
         musicEnabled = prefs.getBoolean("music_enabled", false);
         musicVolume = prefs.getInt("music_volume", 55) / 100f;
