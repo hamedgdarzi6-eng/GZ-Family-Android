@@ -339,6 +339,7 @@ public class MainActivity extends Activity {
                 if ("approved".equals(memberStatus)) {
                     loadFamilyDetails();
                     recordVisit();
+                    startNotificationPolling();
                     runOnUiThread(() -> showPage("home"));
                     return;
                 }
@@ -408,7 +409,7 @@ public class MainActivity extends Activity {
             familyId=id; role="owner"; memberStatus="approved"; familyName=name.trim(); inviteCode=code;
             welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath=""; familyLogoPath=""; welcomeImagePath="";
             recordVisit();
-            runOnUiThread(() -> showPage("home"));
+            runOnUiThread(() -> { startNotificationPolling(); showPage("home"); });
         });
     }
 
