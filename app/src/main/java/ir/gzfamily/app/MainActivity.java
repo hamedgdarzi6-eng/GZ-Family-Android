@@ -1080,6 +1080,23 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("حذف فایل")
             .setMessage("فقط فایل‌هایی که خودت بارگذاری کرده‌ای قابل حذف هستند. فایل «"+name+"» حذف شود؟")
             .setNegativeButton("لغو",null).setPositiveButton("حذف",(d,w)->async(()->{
+                JSONObject settingsPatch=new JSONObject();
+                if(path.equals(musicPath)){
+                    settingsPatch.put("background_music_path",JSONObject.NULL);
+                    musicPath="";musicEnabled=false;
+                    prefs.edit().putBoolean("music_enabled",false).apply();
+                    runOnUiThread(()->stopMusic());
+                }
+                if(path.equals(familyLogoPath)){
+                    settingsPatch.put("family_logo_path",JSONObject.NULL);familyLogoPath="";
+                }
+                if(path.equals(welcomeImagePath)){
+                    settingsPatch.put("welcome_image_path",JSONObject.NULL);welcomeImagePath="";
+                }
+                if(settingsPatch.length()>0){
+                    settingsPatch.put("updated_by",userId);
+                    api("PATCH","/rest/v1/family_settings?family_id=eq."+enc(familyId),settingsPatch,"return=minimal");
+                }
                 SupabaseApi.deleteObject(path,accessToken);
                 api("DELETE","/rest/v1/family_files?id=eq."+enc(id)+"&uploaded_by=eq."+enc(userId),null,null);
                 runOnUiThread(()->showPage("archive"));
