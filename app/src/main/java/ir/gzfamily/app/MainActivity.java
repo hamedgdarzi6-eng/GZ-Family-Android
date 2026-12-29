@@ -122,6 +122,9 @@ public class MainActivity extends Activity {
         noticeBaselineReady = true;
         light = prefs.getBoolean("light_theme", false);
         musicEnabled = prefs.getBoolean("music_enabled", false);
+        activeMusicPath=prefs.getString("active_music_path","");
+        activeTrackTitle=prefs.getString("active_track_title","");
+        activeTrackId=prefs.getString("active_track_id","");
         musicVolume = prefs.getInt("music_volume", 55) / 100f;
         accessToken = readSecurePref("access_token");
         refreshToken = readSecurePref("refresh_token");
@@ -571,6 +574,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPage(String page) {
+        if(recordAnimator!=null){recordAnimator.cancel();recordAnimator=null;}
         startNotificationPolling();
         currentPage=page;applyPalette();
         root=column();root.setBackgroundColor(bg);setContentView(root);
@@ -625,11 +629,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-1,-2);
         mp.setMargins(dp(12),dp(5),dp(12),dp(8));root.addView(music,mp);
         }
+        if (!"music_player".equals(page)) {
         LinearLayout nav=row();nav.setPadding(dp(4),dp(5),dp(4),dp(5));nav.setBackgroundColor(light?Color.WHITE:Color.rgb(15,16,19));
         addNav(nav,"خانه","home");addNav(nav,"آرشیو","archive");addNav(nav,"موسیقی","music");addNav(nav,"اعضا","members");
         if(isAdmin()) addNav(nav,"مدیریت","admin");
         addNav(nav,"تنظیمات","settings");addNav(nav,"اعلان","notifications");
         root.addView(nav);
+        }
     }
 
     private void addNav(LinearLayout nav,String label,String page) {
@@ -793,6 +799,7 @@ public class MainActivity extends Activity {
 
     private void playTrack(JSONObject t){
         activeTrackId=t.optString("id");activeMusicPath=t.optString("storage_path");activeTrackTitle=t.optString("title","موسیقی");
+        prefs.edit().putString("active_track_id",activeTrackId).putString("active_music_path",activeMusicPath).putString("active_track_title",activeTrackTitle).apply();
         musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();stopMusicPlayerOnly();startMusic();showPage("music_player");
     }
 
@@ -831,7 +838,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("حذف آهنگ").setMessage("«"+name+"» از کتابخانه موسیقی حذف شود؟").setNegativeButton("لغو",null).setPositiveButton("حذف",(d,w)->async(()->{
             SupabaseApi.deleteObject(path,accessToken);
             api("DELETE","/rest/v1/family_music_tracks?id=eq."+enc(id)+"&family_id=eq."+enc(familyId),null,null);
-            if(id.equals(activeTrackId)){activeTrackId="";activeTrackTitle="";activeMusicPath="";musicEnabled=false;stopMusicPlayerOnly();prefs.edit().putBoolean("music_enabled",false).apply();}
+            if(id.equals(activeTrackId)){activeTrackId="";activeTrackTitle="";activeMusicPath="";musicEnabled=false;stopMusicPlayerOnly();prefs.edit().putBoolean("music_enabled",false).remove("active_track_id").remove("active_music_path").remove("active_track_title").apply();}
             runOnUiThread(()->showPage("music"));
         })).show();
     }
@@ -1036,7 +1043,7 @@ public class MainActivity extends Activity {
         pickPurpose=purpose;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        if("music".equals(purpose)||"audio".equals(purpose)) intent.setType("audio/*");
+        if("music".equals(purpose)||"audio".equals(purpose)||"music_track".equals(purpose)) intent.setType("audio/*");
         else if("image".equals(purpose)||"logo".equals(purpose)||"welcome".equals(purpose)) intent.setType("image/*");
         else if("video".equals(purpose)) intent.setType("video/*");
         else if("document".equals(purpose)){
