@@ -1005,6 +1005,8 @@ public class MainActivity extends Activity {
             if (familyId.isEmpty() || accessToken.isEmpty()) return;
             async(() -> {
                 synchronized (FamilyNotificationWorker.class) {
+                lastNoticeId = prefs.getString("last_notice_id", lastNoticeId);
+                noticeBaselineReady = true;
                 String raw = api("GET", "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
                     + enc(userId) + "&order=created_at.desc&limit=8", null, null);
                 JSONArray rows = new JSONArray(raw);
