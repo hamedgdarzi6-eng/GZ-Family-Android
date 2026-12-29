@@ -768,10 +768,13 @@ public class MainActivity extends Activity {
             EditText announce=field("اطلاعیه خانواده",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);announce.setText(announcement);family.addView(announce);gap(family,10);
             family.addView(button("ذخیره تنظیمات",true,()->saveSettings(welcome.getText().toString(),announce.getText().toString())));
             gap(family,10);
-            EditText sharedPasscode=field("رمز مشترک اعضا (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            family.addView(sharedPasscode);
-            gap(family,8);family.addView(button("تغییر رمز مشترک خانواده",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
-            gap(family,10);family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
+            if("owner".equals(role)){
+                EditText sharedPasscode=field("رمز مشترک اعضا (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                family.addView(sharedPasscode);
+                gap(family,8);family.addView(button("تغییر رمز مشترک خانواده",false,()->saveFamilyPasscode(sharedPasscode.getText().toString())));
+                gap(family,10);
+            }
+            family.addView(button("تغییر موسیقی خانواده",false,()->chooseFile("music")));
         }
         LinearLayout account=card();account.addView(text("حساب",16,fg,true));gap(account,7);
         account.addView(text(userEmail,12,muted,false));gap(account,10);
