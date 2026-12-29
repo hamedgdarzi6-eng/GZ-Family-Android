@@ -994,7 +994,7 @@ public class MainActivity extends Activity {
             if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
-        runOnUiThread(()->{toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("archive");});
+        runOnUiThread(()->{archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("archive");});
     }
 
     private String getDisplayName(Uri uri) {
