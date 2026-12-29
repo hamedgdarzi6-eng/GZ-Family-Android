@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     private String currentPage = "home";
     private String pendingInviteCode = "";
     private String pickPurpose = "file";
+    private String archiveFilter = "all";
     private JSONArray cachedFiles = new JSONArray();
     private JSONArray cachedMembers = new JSONArray();
     private JSONArray cachedRequests = new JSONArray();
@@ -658,10 +659,29 @@ public class MainActivity extends Activity {
     }
 
     private void buildArchive() {
-        title("آرشیو خانوادگی","تمام فایل‌های به‌اشتراک‌گذاشته‌شده با خانواده");
-        LinearLayout c=card();c.addView(text("افزودن فایل",17,fg,true));gap(c,8);
-        c.addView(text("فایل‌ها با همان کیفیت اصلی بارگذاری می‌شوند.",12,muted,false));gap(c,10);
-        c.addView(button("افزودن فایل",true,()->chooseFile("file")));
+        title("آرشیو خانوادگی","عکس‌ها، ویدئوها، اسناد و موسیقی خانواده");
+        LinearLayout upload=card();upload.addView(text("افزودن به آرشیو",17,fg,true));gap(upload,7);
+        upload.addView(text("فایل‌ها با کیفیت اصلی ذخیره می‌شوند.",12,muted,false));gap(upload,10);
+        LinearLayout first=row();
+        first.addView(button("افزودن عکس",true,()->chooseFile("image")),new LinearLayout.LayoutParams(0,-2,1));
+        TextView videoButton=button("افزودن ویدئو",false,()->chooseFile("video"));
+        LinearLayout.LayoutParams videoParams=new LinearLayout.LayoutParams(0,-2,1);videoParams.setMargins(dp(6),0,0,0);
+        first.addView(videoButton,videoParams);upload.addView(first);gap(upload,7);
+        LinearLayout second=row();
+        second.addView(button("افزودن سند",false,()->chooseFile("document")),new LinearLayout.LayoutParams(0,-2,1));
+        TextView audioButton=button("افزودن موسیقی",false,()->chooseFile("audio"));
+        LinearLayout.LayoutParams audioParams=new LinearLayout.LayoutParams(0,-2,1);audioParams.setMargins(dp(6),0,0,0);
+        second.addView(audioButton,audioParams);upload.addView(second);gap(upload,7);
+        upload.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")));
+
+        LinearLayout filters=row();filters.setPadding(0,dp(2),0,dp(8));
+        addArchiveFilter(filters,"همه","all");
+        addArchiveFilter(filters,"عکس‌ها","image");
+        addArchiveFilter(filters,"ویدئوها","video");
+        addArchiveFilter(filters,"اسناد","document");
+        addArchiveFilter(filters,"موسیقی","audio");
+        content.addView(filters);
+
         TextView loading=text("در حال دریافت فهرست فایل‌ها…",12,muted,false);content.addView(loading);
         async(() -> {
             String raw=api("GET","/rest/v1/family_files?select=id,storage_path,original_name,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
@@ -669,14 +689,36 @@ public class MainActivity extends Activity {
             cachedFiles=new JSONArray(raw);
             runOnUiThread(()->{
                 content.removeView(loading);
-                if(cachedFiles.length()==0){
-                    LinearLayout empty=card();empty.addView(text("هنوز فایلی در آرشیو نیست.",14,muted,false));return;
-                }
+                int shown=0;
                 for(int i=0;i<cachedFiles.length();i++){
-                    try{addFileCard(cachedFiles.getJSONObject(i));}catch(Exception ignored){}
+                    try{
+                        JSONObject item=cachedFiles.getJSONObject(i);
+                        if(matchesArchiveFilter(item)){addFileCard(item);shown++;}
+                    }catch(Exception ignored){}
+                }
+                if(shown==0){
+                    LinearLayout empty=card();
+                    empty.addView(text(cachedFiles.length()==0?"هنوز فایلی در آرشیو نیست.":"در این دسته فایلی وجود ندارد.",14,muted,false));
                 }
             });
         });
+    }
+
+    private void addArchiveFilter(LinearLayout row,String label,String filter){
+        TextView b=button(label,archiveFilter.equals(filter),()->{
+            archiveFilter=filter;showPage("archive");
+        });
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
+        p.setMargins(dp(2),0,dp(2),0);row.addView(b,p);
+    }
+
+    private boolean matchesArchiveFilter(JSONObject item){
+        if("all".equals(archiveFilter)) return true;
+        String mime=item.optString("mime_type","").toLowerCase(Locale.US);
+        if("image".equals(archiveFilter)) return mime.startsWith("image/");
+        if("video".equals(archiveFilter)) return mime.startsWith("video/");
+        if("audio".equals(archiveFilter)) return mime.startsWith("audio/");
+        return !mime.startsWith("image/")&&!mime.startsWith("video/")&&!mime.startsWith("audio/");
     }
 
     private void addFileCard(JSONObject f) {
@@ -895,7 +937,24 @@ public class MainActivity extends Activity {
         pickPurpose=purpose;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("music".equals(purpose)?"audio/*":"logo".equals(purpose)||"welcome".equals(purpose)?"image/*":"*/*");
+        if("music".equals(purpose)||"audio".equals(purpose)) intent.setType("audio/*");
+        else if("image".equals(purpose)||"logo".equals(purpose)||"welcome".equals(purpose)) intent.setType("image/*");
+        else if("video".equals(purpose)) intent.setType("video/*");
+        else if("document".equals(purpose)){
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{
+                "application/pdf","application/msword",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.ms-excel",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/vnd.ms-powerpoint",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "text/plain","text/csv","application/rtf",
+                "application/vnd.oasis.opendocument.text",
+                "application/vnd.oasis.opendocument.spreadsheet",
+                "application/vnd.oasis.opendocument.presentation"
+            });
+        } else intent.setType("*/*");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try{startActivityForResult(intent,PICK_FILE);}
         catch(Exception e){toast("انتخاب فایل در دسترس نیست.");}
@@ -920,7 +979,7 @@ public class MainActivity extends Activity {
         InputStream input=getContentResolver().openInputStream(uri);
         if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
         SupabaseApi.upload(path,input,size,mime,accessToken);
-        if("file".equals(purpose)||"music".equals(purpose)) {
+        if(!"logo".equals(purpose)&&!"welcome".equals(purpose)) {
             JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
                     .put("original_name",original).put("mime_type",mime).put("size_bytes",Math.max(size,0))
                     .put("uploaded_by",userId);
