@@ -6,8 +6,6 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
@@ -41,11 +39,27 @@ public final class FamilyNotificationWorker extends Worker {
                 String userId = prefs.getString("user_id", "");
                 if (token.isEmpty() || userId.isEmpty()) return Result.success();
 
+                String refreshToken = decrypt(prefs.getString("refresh_token", ""));
                 String cursor = prefs.getString("last_notice_id", "");
-                String raw = SupabaseApi.call("GET",
-                    "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
-                        + userId + "&order=created_at.desc&limit=8",
-                    null, token, null);
+                String raw;
+                try {
+                    raw = fetchNotifications(userId, token);
+                } catch (Exception authError) {
+                    if (authError.getMessage() == null
+                            || !authError.getMessage().contains("HTTP 401")
+                            || refreshToken.isEmpty()) throw authError;
+                    JSONObject refreshBody = new JSONObject().put("refresh_token", refreshToken);
+                    JSONObject session = new JSONObject(SupabaseApi.call(
+                        "POST", "/auth/v1/token?grant_type=refresh_token",
+                        refreshBody, null, null));
+                    token = session.optString("access_token", "");
+                    refreshToken = session.optString("refresh_token", refreshToken);
+                    if (token.isEmpty()) throw authError;
+                    prefs.edit()
+                        .putString("access_token", encrypt(token))
+                        .putString("refresh_token", encrypt(refreshToken)).apply();
+                    raw = fetchNotifications(userId, token);
+                }
                 JSONArray rows = new JSONArray(raw);
                 if (rows.length() == 0) return Result.success();
 
@@ -73,6 +87,28 @@ public final class FamilyNotificationWorker extends Worker {
                 return Result.retry();
             }
         }
+    }
+
+    private String fetchNotifications(String userId, String token) throws Exception {
+        return SupabaseApi.call("GET",
+            "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
+                + userId + "&order=created_at.desc&limit=8",
+            null, token, null);
+    }
+
+    private String encrypt(String value) throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey key = (SecretKey) store.getKey(KEY_ALIAS, null);
+        if (key == null) throw new IllegalStateException("Session key unavailable");
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] encrypted = cipher.doFinal(value.getBytes("UTF-8"));
+        byte[] iv = cipher.getIV();
+        byte[] packed = new byte[iv.length + encrypted.length];
+        System.arraycopy(iv, 0, packed, 0, iv.length);
+        System.arraycopy(encrypted, 0, packed, iv.length, encrypted.length);
+        return "enc:" + Base64.encodeToString(packed, Base64.NO_WRAP);
     }
 
     private String decrypt(String value) {
