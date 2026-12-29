@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
     private float musicVolume = 0.55f;
     private MediaPlayer mediaPlayer;
     private ObjectAnimator recordAnimator;
-    private String activeMusicPath = "", activeTrackTitle = "", activeTrackId = "";
+    private String activeMusicPath = "", activeTrackTitle = "", activeTrackId = "", activeTrackMime = "audio/mpeg";
     private JSONArray musicTracks = new JSONArray();
     private android.content.SharedPreferences prefs;
 
@@ -740,12 +740,12 @@ public class MainActivity extends Activity {
     }
 
     private boolean matchesArchiveFilter(JSONObject item){
-        if("all".equals(archiveFilter)) return true;
         String mime=item.optString("mime_type","").toLowerCase(Locale.US);
+        if(mime.startsWith("audio/")) return false;
+        if("all".equals(archiveFilter)) return true;
         if("image".equals(archiveFilter)) return mime.startsWith("image/");
         if("video".equals(archiveFilter)) return mime.startsWith("video/");
         if("audio".equals(archiveFilter)) return false;
-        if(mime.startsWith("audio/")) return false;
         return !mime.startsWith("image/")&&!mime.startsWith("video/")&&!mime.startsWith("audio/");
     }
 
@@ -798,7 +798,7 @@ public class MainActivity extends Activity {
     }
 
     private void playTrack(JSONObject t){
-        activeTrackId=t.optString("id");activeMusicPath=t.optString("storage_path");activeTrackTitle=t.optString("title","موسیقی");
+        activeTrackId=t.optString("id");activeMusicPath=t.optString("storage_path");activeTrackTitle=t.optString("title","موسیقی");activeTrackMime=t.optString("mime_type","audio/mpeg");
         prefs.edit().putString("active_track_id",activeTrackId).putString("active_music_path",activeMusicPath).putString("active_track_title",activeTrackTitle).apply();
         musicEnabled=true;prefs.edit().putBoolean("music_enabled",true).apply();stopMusicPlayerOnly();startMusic();showPage("music_player");
     }
@@ -813,7 +813,7 @@ public class MainActivity extends Activity {
         LinearLayout controls=row();controls.setGravity(Gravity.CENTER);controls.addView(button("قبلی",false,()->stepMusic(-1)));
         TextView play=button(musicEnabled?"Ⅱ":"▶",true,()->toggleMusic());LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(dp(82),dp(62));pp.setMargins(dp(12),0,dp(12),0);controls.addView(play,pp);
         controls.addView(button("بعدی",false,()->stepMusic(1)));content.addView(controls);gap(content,18);
-        content.addView(button("دانلود این آهنگ",false,()->{if(!activeMusicPath.isEmpty())downloadFile(activeMusicPath,activeTrackTitle+".mp3","audio/mpeg");else toast("ابتدا یک آهنگ انتخاب کن.");}));gap(content,8);
+        content.addView(button("دانلود این آهنگ",false,()->{if(!activeMusicPath.isEmpty())downloadFile(activeMusicPath,activeTrackTitle,activeTrackMime);else toast("ابتدا یک آهنگ انتخاب کن.");}));gap(content,8);
         content.addView(button("فهرست همه آهنگ‌ها",false,()->showPage("music")));
     }
 
@@ -1092,7 +1092,7 @@ public class MainActivity extends Activity {
             api("POST","/rest/v1/family_files",record,"return=minimal");
         }
         if("music_track".equals(purpose)) {
-            String trackTitle=original.replaceFirst("(?i)\\\\.[a-z0-9]{2,5}$","");
+            String trackTitle=original.replaceFirst("(?i)\\.[a-z0-9]{2,5}$","");
             JSONObject track=new JSONObject().put("family_id",familyId).put("storage_path",path).put("title",trackTitle)
                 .put("mime_type",mime).put("size_bytes",Math.max(size,0)).put("uploaded_by",userId);
             api("POST","/rest/v1/family_music_tracks",track,"return=minimal");
@@ -1338,7 +1338,7 @@ public class MainActivity extends Activity {
     }
     private void stopMusic(){stopMusicPlayerOnly();}
     @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
-    @Override protected void onResume(){super.onResume();lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;if(!familyId.isEmpty()){startNotificationPolling();refreshFamilySettings();}if(musicEnabled&&!musicPath.isEmpty())startMusic();}
+    @Override protected void onResume(){super.onResume();lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;if(!familyId.isEmpty()){startNotificationPolling();refreshFamilySettings();}if(musicEnabled&&(!activeMusicPath.isEmpty()||!musicPath.isEmpty()))startMusic();}
 
     private boolean isAdmin(){return "owner".equals(role)||"admin".equals(role);}
     private String roleLabel(String r){return "owner".equals(r)?"مدیر اصلی":"admin".equals(r)?"مدیر":"عضو";}
