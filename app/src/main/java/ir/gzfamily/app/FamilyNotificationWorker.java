@@ -1,0 +1,121 @@
+package ir.gzfamily.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import androidx.annotation.NonNull;
+import androidx.work.Worker;
+import androidx.work.WorkerParameters;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.security.KeyStore;
+import java.util.ArrayList;
+
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+
+public final class FamilyNotificationWorker extends Worker {
+    private static final String PREFS = "gz_family_native";
+    private static final String CHANNEL = "gz_family_updates";
+    private static final String KEY_ALIAS = "gz_family_session_key";
+
+    public FamilyNotificationWorker(@NonNull Context context, @NonNull WorkerParameters params) {
+        super(context, params);
+    }
+
+    @NonNull @Override public Result doWork() {
+        synchronized (FamilyNotificationWorker.class) {
+            try {
+                SharedPreferences prefs = getApplicationContext()
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                String token = decrypt(prefs.getString("access_token", ""));
+                String userId = prefs.getString("user_id", "");
+                if (token.isEmpty() || userId.isEmpty()) return Result.success();
+
+                String cursor = prefs.getString("last_notice_id", "");
+                String raw = SupabaseApi.call("GET",
+                    "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
+                        + userId + "&order=created_at.desc&limit=8",
+                    null, token, null);
+                JSONArray rows = new JSONArray(raw);
+                if (rows.length() == 0) return Result.success();
+
+                String newest = rows.getJSONObject(0).optString("id", "");
+                if (cursor.isEmpty()) {
+                    prefs.edit().putString("last_notice_id", newest).apply();
+                    return Result.success();
+                }
+
+                ArrayList<JSONObject> fresh = new ArrayList<>();
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject item = rows.getJSONObject(i);
+                    if (cursor.equals(item.optString("id", ""))) break;
+                    fresh.add(item);
+                }
+                for (int i = fresh.size() - 1; i >= 0; i--) {
+                    JSONObject item = fresh.get(i);
+                    postNotification(item.optString("id"),
+                        item.optString("title", "GZ Family"),
+                        item.optString("message", "اعلان جدید"));
+                }
+                prefs.edit().putString("last_notice_id", newest).apply();
+                return Result.success();
+            } catch (Exception e) {
+                return Result.retry();
+            }
+        }
+    }
+
+    private String decrypt(String value) {
+        if (value == null || !value.startsWith("enc:")) return "";
+        try {
+            byte[] packed = Base64.decode(value.substring(4), Base64.NO_WRAP);
+            if (packed.length <= 12) return "";
+            byte[] iv = new byte[12];
+            byte[] encrypted = new byte[packed.length - 12];
+            System.arraycopy(packed, 0, iv, 0, 12);
+            System.arraycopy(packed, 12, encrypted, 0, encrypted.length);
+            KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+            store.load(null);
+            SecretKey key = (SecretKey) store.getKey(KEY_ALIAS, null);
+            if (key == null) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new javax.crypto.spec.GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(encrypted), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void postNotification(String id, String title, String message) {
+        Context context = getApplicationContext();
+        NotificationManager manager = (NotificationManager)
+            context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(
+                CHANNEL, "اعلان‌های GZ Family", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("اطلاعیه‌ها، عضویت و فایل‌های جدید خانواده");
+            manager.createNotificationChannel(channel);
+        }
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+            ? new Notification.Builder(context, CHANNEL)
+            : new Notification.Builder(context);
+        builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(new Notification.BigTextStyle().bigText(message))
+            .setAutoCancel(true)
+            .setWhen(System.currentTimeMillis());
+        manager.notify(id.hashCode(), builder.build());
+    }
+}
