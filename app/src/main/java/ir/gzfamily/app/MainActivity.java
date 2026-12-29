@@ -498,7 +498,7 @@ public class MainActivity extends Activity {
         } else {
             form.addView(text(displayName.isEmpty()?"حساب خانوادگی":displayName,15,fg,true));gap(form,10);
         }
-        EditText pass=field("رمز ورود خانواده (از مدیر بگیر)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText pass=field("رمز مشترک خانواده (حداقل ۱۰ نویسه)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(pass);gap(form,14);
         final EditText finalName=name;
         form.addView(button(registerMode?"ساخت حساب":"ورود",true,()->{
@@ -517,7 +517,7 @@ public class MainActivity extends Activity {
         }));
         gap(form,12);
         form.addView(button(registerMode?"قبلاً حساب دارم؛ ورود":"حساب ندارم؛ ثبت‌نام",false,()->{registerMode=!registerMode;showAuth();}));
-        TextView note=text("ورود با حساب اختصاصی؛ فایل‌ها فقط برای اعضای تأییدشده خانواده قابل دسترسی‌اند.",11,muted,false);
+        TextView note=text("مدیر خانواده رمز مشترک را تعیین می‌کند؛ اعضا با همان رمز و کد دعوت درخواست عضویت می‌دهند.",11,muted,false);
         note.setPadding(dp(22),dp(12),dp(22),dp(12)); root.addView(note);
     }
 
