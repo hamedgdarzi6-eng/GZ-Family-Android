@@ -3,7 +3,7 @@ package ir.gzfamily.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
-import android.app.ProgressDialog;
+import android.widget.ProgressBar;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -72,7 +72,11 @@ public class MainActivity extends Activity {
     private final int RUBY = Color.rgb(171, 33, 54);
     private final int MUTED_DARK = Color.rgb(166, 169, 178);
     private int bg, panel, fg, muted, accent;
-    private LinearLayout root, content;
+    private LinearLayout root, content, uploadPanel;
+    private TextView uploadProgressText;
+    private ProgressBar uploadProgressBar;
+    private boolean uploadInProgress=false;
+    private String uploadFileName="";
     private ScrollView scroll;
     private boolean light;
     private boolean registerMode;
@@ -595,6 +599,16 @@ public class MainActivity extends Activity {
         header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         header.addView(button(light?"تیره":"روشن",false,()->{light=!light;prefs.edit().putBoolean("light_theme",light).apply();showPage(currentPage);}));
         root.addView(header);
+        if(uploadInProgress){
+            uploadPanel=column();uploadPanel.setPadding(dp(14),dp(10),dp(14),dp(10));
+            uploadPanel.setBackground(shape(panel,15,accent));
+            uploadProgressText=text("در حال ارسال فایل: "+uploadFileName,12,fg,true);
+            uploadPanel.addView(uploadProgressText);
+            uploadProgressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            uploadProgressBar.setMax(100);uploadProgressBar.setProgress(0);
+            LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,dp(8));up.topMargin=dp(8);uploadPanel.addView(uploadProgressBar,up);
+            LinearLayout.LayoutParams upp=new LinearLayout.LayoutParams(-1,-2);upp.setMargins(dp(14),dp(5),dp(14),dp(5));root.addView(uploadPanel,upp);
+        } else {uploadPanel=null;uploadProgressText=null;uploadProgressBar=null;}
         scroll=new ScrollView(this);scroll.setFillViewport(false);
         content=column();content.setPadding(dp(16),dp(8),dp(16),dp(18));scroll.addView(content);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -1074,23 +1088,17 @@ public class MainActivity extends Activity {
             String purpose=pickPurpose;
             String fileName=getDisplayName(uri);
             long fileSize=getFileSize(uri);
-            ProgressDialog progress=new ProgressDialog(this);
-            progress.setTitle("در حال ارسال فایل");
-            progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-            progress.setIndeterminate(fileSize<=0);
-            progress.setMax(100);
-            progress.setProgress(0);
-            progress.setCancelable(false);
-            progress.setMessage(fileName+"\nآماده‌سازی ارسال…");
-            progress.show();
+            uploadInProgress=true;uploadFileName=fileName;
+            showPage(currentPage);
+            updateUploadProgress("آماده‌سازی ارسال…",0,false);
             async(() -> {
-                try { uploadSelected(uri,purpose,progress,fileName,fileSize); }
-                catch(Exception e){ runOnUiThread(()->{if(progress.isShowing())progress.dismiss();toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
+                try { uploadSelected(uri,purpose,fileName,fileSize); }
+                catch(Exception e){ runOnUiThread(()->{uploadInProgress=false;showPage(currentPage);toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
             });
         }
     }
 
-    private void uploadSelected(Uri uri,String purpose,ProgressDialog progress,String displayName,long totalBytes) throws Exception {
+    private void uploadSelected(Uri uri,String purpose,String displayName,long totalBytes) throws Exception {
         String original=getDisplayName(uri);
         String mime=getContentResolver().getType(uri);
         if(mime==null) mime="application/octet-stream";
@@ -1100,10 +1108,9 @@ public class MainActivity extends Activity {
         InputStream input=getContentResolver().openInputStream(uri);
         if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
         SupabaseApi.upload(path,input,size,mime,accessToken,(sent,total)->runOnUiThread(()->{
-            if(!progress.isShowing())return;
-            if(total>0){int percent=(int)Math.min(100,(sent*100L)/total);progress.setIndeterminate(false);progress.setProgress(percent);
-                progress.setMessage(displayName+"\n"+formatSize(sent)+" از "+formatSize(total)+"  •  "+percent+"٪");}
-            else {progress.setIndeterminate(true);progress.setMessage(displayName+"\n"+formatSize(sent)+" ارسال شده");}
+            if(total>0){int percent=(int)Math.min(100,(sent*100L)/total);
+                updateUploadProgress(formatSize(sent)+" از "+formatSize(total)+"  •  "+percent+"٪",percent,false);}
+            else updateUploadProgress(formatSize(sent)+" ارسال شده",0,true);
         }));
         if(!"logo".equals(purpose)&&!"welcome".equals(purpose)&&!"music_track".equals(purpose)) {
             JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
@@ -1126,7 +1133,14 @@ public class MainActivity extends Activity {
             if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
-        runOnUiThread(()->{if(progress.isShowing())progress.dismiss();archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
+        runOnUiThread(()->{uploadInProgress=false;uploadFileName="";archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
+    }
+
+    private void updateUploadProgress(String detail,int percent,boolean indeterminate){
+        if(!uploadInProgress||uploadProgressText==null||uploadProgressBar==null)return;
+        uploadProgressText.setText("در حال ارسال فایل: "+uploadFileName+"\n"+detail);
+        uploadProgressBar.setIndeterminate(indeterminate);
+        if(!indeterminate)uploadProgressBar.setProgress(percent);
     }
 
     private String getDisplayName(Uri uri) {
