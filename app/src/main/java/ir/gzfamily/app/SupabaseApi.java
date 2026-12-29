@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public final class SupabaseApi {
+    public interface UploadProgressListener { void onProgress(long sent, long total); }
     public static final String BASE = "https://ctnlddlyjtlcpkqvfxxx.supabase.co";
     // Publishable key is intended for use in public mobile clients. All data is protected by user JWTs and RLS.
     public static final String KEY = "sb_publishable_Ku1Pq9-2y_h0_nNnH_hvtg_LGDxrqfC";
@@ -41,6 +42,9 @@ public final class SupabaseApi {
     }
 
     public static String upload(String objectPath, InputStream input, long size, String mime, String accessToken)
+            throws Exception { return upload(objectPath,input,size,mime,accessToken,null); }
+
+    public static String upload(String objectPath, InputStream input, long size, String mime, String accessToken, UploadProgressListener listener)
             throws Exception {
         String encoded = encodePath(objectPath);
         HttpURLConnection c = (HttpURLConnection) new URL(BASE + "/storage/v1/object/family-media/" + encoded).openConnection();
@@ -57,7 +61,12 @@ public final class SupabaseApi {
         try (OutputStream out = c.getOutputStream()) {
             byte[] buffer = new byte[8192];
             int n;
-            while ((n = input.read(buffer)) != -1) out.write(buffer, 0, n);
+            long sent = 0;
+            while ((n = input.read(buffer)) != -1) {
+                out.write(buffer, 0, n); sent += n;
+                if (listener != null) listener.onProgress(sent, size);
+            }
+            out.flush();
         } finally {
             try { input.close(); } catch (Exception ignored) {}
         }
