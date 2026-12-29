@@ -105,6 +105,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("gz_family_native", MODE_PRIVATE);
+        lastNoticeId = prefs.getString("last_notice_id", "");
+        noticeBaselineReady = !lastNoticeId.isEmpty();
         light = prefs.getBoolean("light_theme", false);
         musicEnabled = prefs.getBoolean("music_enabled", false);
         musicVolume = prefs.getInt("music_volume", 55) / 100f;
@@ -995,6 +997,7 @@ public class MainActivity extends Activity {
                     if (!noticeBaselineReady) {
                         lastNoticeId = rows.getJSONObject(0).optString("id", "");
                         noticeBaselineReady = true;
+                        prefs.edit().putString("last_notice_id", lastNoticeId).apply();
                     } else {
                         java.util.ArrayList<JSONObject> fresh = new java.util.ArrayList<>();
                         for (int i = 0; i < rows.length(); i++) {
@@ -1010,6 +1013,7 @@ public class MainActivity extends Activity {
                                 item.optString("message", "اعلان جدید"));
                         }
                         lastNoticeId = rows.getJSONObject(0).optString("id", lastNoticeId);
+                        prefs.edit().putString("last_notice_id", lastNoticeId).apply();
                     }
                 }
             });
