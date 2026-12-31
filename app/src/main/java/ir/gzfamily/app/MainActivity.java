@@ -421,12 +421,16 @@ public class MainActivity extends Activity {
                 .put("family_logo_path", familyLogoPath).put("welcome_image_path", welcomeImagePath)
                 .put("welcome_message", welcomeMessage).put("announcement", announcement)
                 .put("display_name", displayName);
-            prefs.edit().putString(cacheKey("context"), saved.toString()).apply();
+            prefs.edit().putString("gz_offline_last_family_id", familyId)
+                .putString(cacheKey("context"), saved.toString()).apply();
         } catch (Exception ignored) {}
     }
 
     private boolean restoreCachedContext() {
         try {
+            if (familyId == null || familyId.isEmpty())
+                familyId = prefs.getString("gz_offline_last_family_id", "");
+            if (familyId.isEmpty()) return false;
             String savedText = prefs.getString(cacheKey("context"), "");
             if (savedText.isEmpty()) return false;
             JSONObject saved = new JSONObject(savedText);
@@ -558,6 +562,7 @@ public class MainActivity extends Activity {
             api("POST","/rest/v1/rpc/set_family_join_passcode",passcodeBody,null);
             familyId=id; role="owner"; memberStatus="approved"; familyName=name.trim(); inviteCode=code;
             welcomeMessage="به خانواده خوش آمدید"; announcement=""; musicPath=""; familyLogoPath=""; welcomeImagePath="";
+            saveCachedContext();
             recordVisit();
             runOnUiThread(() -> { startNotificationPolling(); showPage("home"); });
         });
@@ -1030,27 +1035,39 @@ public class MainActivity extends Activity {
         title("پنل مدیریت","مدیریت درخواست‌ها، اعضا و فعالیت‌های خانواده");
         LinearLayout req=card();req.addView(text("درخواست‌های عضویت",17,fg,true));gap(req,7);
         TextView loading=text("در حال بررسی درخواست‌ها…",12,muted,false);req.addView(loading);
-        async(() -> {
-            String raw=api("GET","/rest/v1/family_join_requests?select=id,user_id,display_name,invite_method,status,created_at&family_id=eq."
-                    +enc(familyId)+"&status=eq.pending&order=created_at.asc",null,null);
-            cachedRequests=new JSONArray(raw);
-            runOnUiThread(()->{
-                req.removeView(loading);
-                if(cachedRequests.length()==0){req.addView(text("درخواست در انتظار وجود ندارد.",12,muted,false));}
-                for(int i=0;i<cachedRequests.length();i++){
-                    try{
-                        JSONObject item=cachedRequests.getJSONObject(i);
-                        LinearLayout box=column();box.setPadding(dp(10),dp(10),dp(10),dp(10));
-                        box.setBackground(shape(bg,12,0));box.addView(text(item.optString("display_name"),14,fg,true));
-                        box.addView(text("روش دعوت: "+item.optString("invite_method"),11,muted,false));
-                        LinearLayout actions=row();
-                        actions.addView(button("تأیید",true,()->reviewRequest(item.optString("id"),true)),new LinearLayout.LayoutParams(0,-2,1));
-                        TextView reject=button("رد درخواست",false,()->reviewRequest(item.optString("id"),false));
-                        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-2,1);rp.setMargins(dp(6),0,0,0);actions.addView(reject,rp);
-                        box.addView(actions);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=dp(8);req.addView(box,bp);
-                    }catch(Exception ignored){}
-                }
-            });
+        cachedRequests=readCachedArray("requests");
+        if(!isOnline()){
+            req.removeView(loading);
+            if(cachedRequests.length()==0)req.addView(text("درخواست ذخیره‌شده‌ای برای نمایش وجود ندارد.",12,muted,false));
+            for(int i=0;i<cachedRequests.length();i++){
+                JSONObject item=cachedRequests.optJSONObject(i);if(item==null)continue;
+                req.addView(text(item.optString("display_name","عضو جدید")+" • بررسی پس از اتصال اینترنت",12,muted,false));
+            }
+        } else async(() -> {
+            try {
+                cachedRequests=new JSONArray(api("GET","/rest/v1/family_join_requests?select=id,user_id,display_name,invite_method,status,created_at&family_id=eq."
+                        +enc(familyId)+"&status=eq.pending&order=created_at.asc",null,null));
+                saveCachedArray("requests",cachedRequests);
+                runOnUiThread(()->{
+                    req.removeView(loading);
+                    if(cachedRequests.length()==0){req.addView(text("درخواست در انتظار وجود ندارد.",12,muted,false));}
+                    for(int i=0;i<cachedRequests.length();i++){
+                        try{
+                            JSONObject item=cachedRequests.getJSONObject(i);
+                            LinearLayout box=column();box.setPadding(dp(10),dp(10),dp(10),dp(10));
+                            box.setBackground(shape(bg,12,0));box.addView(text(item.optString("display_name"),14,fg,true));
+                            box.addView(text("روش دعوت: "+item.optString("invite_method"),11,muted,false));
+                            LinearLayout actions=row();
+                            actions.addView(button("تأیید",true,()->reviewRequest(item.optString("id"),true)),new LinearLayout.LayoutParams(0,-2,1));
+                            TextView reject=button("رد درخواست",false,()->reviewRequest(item.optString("id"),false));
+                            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-2,1);rp.setMargins(dp(6),0,0,0);actions.addView(reject,rp);
+                            box.addView(actions);LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,-2);bp.topMargin=dp(8);req.addView(box,bp);
+                        }catch(Exception ignored){}
+                    }
+                });
+            } catch(Exception e) {
+                runOnUiThread(()->{req.removeView(loading);req.addView(text("درخواست‌های ذخیره‌شده نمایش داده می‌شوند.",12,muted,false));});
+            }
         });
         LinearLayout options=card();options.addView(text("ابزارهای مدیر",17,fg,true));gap(options,10);
         options.addView(button("مدیریت اعضا و نقش‌ها",false,()->showPage("members")));gap(options,8);
@@ -1112,6 +1129,11 @@ public class MainActivity extends Activity {
     private void buildNotifications() {
         title("اعلان‌ها","درخواست عضویت، فعالیت‌ها و اطلاعیه‌های خانواده");
         TextView loading=text("در حال دریافت اعلان‌ها…",12,muted,false);content.addView(loading);
+        if(!isOnline()){
+            content.removeView(loading);
+            LinearLayout offline=card();offline.addView(text("برای دریافت اعلان‌های تازه به اینترنت وصل شو.",13,muted,false));
+            return;
+        }
         async(() -> {
             String raw=api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
                     +enc(userId)+"&order=created_at.desc&limit=50",null,null);
@@ -1159,6 +1181,7 @@ public class MainActivity extends Activity {
     }
 
     private void saveSettings(String welcome,String notice) {
+        if(!isOnline()){toast("ذخیره تغییرات به اینترنت نیاز دارد.");return;}
         async(() -> {
             JSONObject body=new JSONObject().put("welcome_message",welcome.trim())
                     .put("announcement_text",notice.trim()).put("updated_by",userId);
@@ -1407,12 +1430,21 @@ public class MainActivity extends Activity {
         if(!musicEnabled||source.isEmpty()||musicStarting)return;
         musicStarting=true;
         async(() -> {
-            String signed=SupabaseApi.sign(source,accessToken);
+            String local=prefs.getString(offlineMediaPrefKey(source),"");
+            File localFile=local.isEmpty()?null:new File(local);
+            String mediaSource;
+            if(localFile!=null&&localFile.isFile()) mediaSource=localFile.getAbsolutePath();
+            else if(!isOnline()) {
+                musicStarting=false;
+                runOnUiThread(()->toast("برای پخش آفلاین، ابتدا آهنگ را با دکمه «ذخیره برای پخش آفلاین» ذخیره کن."));
+                return;
+            } else mediaSource=SupabaseApi.sign(source,accessToken);
+            final String playable=mediaSource;
             runOnUiThread(()->{
                 try{
                     stopMusicPlayerOnly();
                     mediaPlayer=new MediaPlayer();
-                    mediaPlayer.setDataSource(signed);
+                    mediaPlayer.setDataSource(playable);
                     mediaPlayer.setLooping(true);
                     mediaPlayer.setVolume(musicVolume,musicVolume);
                     mediaPlayer.setOnPreparedListener(mp->{musicStarting=false;if(musicEnabled)mp.start();});
@@ -1423,6 +1455,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String offlineMediaPrefKey(String path) {
+        return "gz_offline_media_" + Integer.toHexString(path.hashCode());
+    }
+
+    private boolean isOfflineMediaSaved(String path) {
+        String local=prefs.getString(offlineMediaPrefKey(path),"");
+        return !local.isEmpty() && new File(local).isFile();
+    }
+
+    private void downloadForOffline(String path,String name,String mime) {
+        if(!isOnline()){toast("برای ذخیره آفلاین ابتدا به اینترنت وصل شو.");return;}
+        async(() -> {
+            File folder=new File(getFilesDir(),"offline_media");
+            if(!folder.exists()&&!folder.mkdirs())throw new Exception("ساخت پوشه ذخیره آفلاین ممکن نشد.");
+            String key=Integer.toHexString(path.hashCode());
+            File target=new File(folder,key+".bin");
+            File temp=new File(folder,key+".part");
+            String signed=SupabaseApi.sign(path,accessToken);
+            java.net.HttpURLConnection connection=(java.net.HttpURLConnection)new java.net.URL(signed).openConnection();
+            connection.setConnectTimeout(20000);connection.setReadTimeout(120000);
+            try(InputStream in=connection.getInputStream();FileOutputStream out=new FileOutputStream(temp)){
+                byte[] buffer=new byte[64*1024];int n;
+                while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+                out.flush();
+            } finally {connection.disconnect();}
+            if(target.exists())target.delete();
+            if(!temp.renameTo(target)){temp.delete();throw new Exception("ذخیره فایل کامل نشد.");}
+            prefs.edit().putString(offlineMediaPrefKey(path),target.getAbsolutePath()).apply();
+            runOnUiThread(()->{
+                toast("«"+name+"» برای استفاده آفلاین ذخیره شد.");
+                if("music".equals(currentPage))showPage("music");
+            });
+        });
+    }
 
     private void createNoticeChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
