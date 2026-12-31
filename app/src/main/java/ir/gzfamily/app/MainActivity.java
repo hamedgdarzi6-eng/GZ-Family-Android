@@ -19,6 +19,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import androidx.core.content.FileProvider;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -896,8 +897,8 @@ public class MainActivity extends Activity {
         }
         c.addView(actions);
         gap(c,7);
-        c.addView(button(isOfflineMediaSaved(path)?"ذخیره‌شده برای آفلاین":"ذخیره برای استفاده آفلاین",
-                false,()->downloadForOffline(path,name,mime)));
+        c.addView(button(isOfflineMediaSaved(path)?"بازکردن آفلاین":"ذخیره برای استفاده آفلاین",
+                false,()->{if(isOfflineMediaSaved(path))openOfflineFile(path,name,mime);else downloadForOffline(path,name,mime);}));
     }
 
 
@@ -938,8 +939,8 @@ public class MainActivity extends Activity {
             if(isAdmin()){TextView edit=button("ویرایش نام",false,()->editMusicTrack(t));LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(0,-2,1);ep.setMargins(dp(5),0,0,0);actions.addView(edit,ep);}
             item.addView(actions);
             gap(item,7);
-            item.addView(button(isOfflineMediaSaved(path)?"ذخیره‌شده برای آفلاین":"ذخیره برای پخش آفلاین",false,
-                ()->downloadForOffline(path,name,mime)));
+            item.addView(button(isOfflineMediaSaved(path)?"پخش آفلاین":"ذخیره برای پخش آفلاین",false,
+                ()->{if(isOfflineMediaSaved(path))playTrack(t);else downloadForOffline(path,name,mime);}));
             if(isAdmin()){gap(item,7);item.addView(button("حذف از کتابخانه",false,()->deleteMusicTrack(t)));}
             LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.bottomMargin=dp(8);list.addView(item,ip);
         }
@@ -1410,6 +1411,21 @@ public class MainActivity extends Activity {
                 }catch(Exception e){toast("شروع دانلود ممکن نشد.");}
             });
         });
+    }
+
+
+    private void openOfflineFile(String path,String name,String mime) {
+        String local=prefs.getString(offlineMediaPrefKey(path),"");
+        if(local.isEmpty()||!new File(local).isFile()){toast("نسخه آفلاین این فایل پیدا نشد.");return;}
+        try {
+            Uri contentUri=FileProvider.getUriForFile(this,getPackageName()+".offlinefiles",new File(local));
+            Intent view=new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(contentUri,mime==null||mime.isEmpty()?"*/*":mime);
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(view,"باز کردن "+name));
+        } catch(Exception e) {
+            toast("برنامه‌ای برای باز کردن این نوع فایل پیدا نشد.");
+        }
     }
 
     private void confirmDelete(String id,String path,String name) {
