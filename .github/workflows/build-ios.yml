@@ -1,0 +1,33 @@
+name: Build GZ Family iOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+    branches: ["main"]
+permissions:
+  contents: read
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build iOS Simulator app
+        working-directory: ios
+        run: xcodebuild -project GZFamily.xcodeproj -scheme GZFamily -sdk iphonesimulator -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package simulator app
+        run: |
+          cd ios/build/Build/Products/Debug-iphonesimulator
+          ditto -c -k --sequesterRsrc --keepParent "GZ Family.app" "$GITHUB_WORKSPACE/GZ-Family-iOS-Simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GZ-Family-iOS-Simulator
+          path: GZ-Family-iOS-Simulator.zip
+          if-no-files-found: error
+          retention-days: 14
