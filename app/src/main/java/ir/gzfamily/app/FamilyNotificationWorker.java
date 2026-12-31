@@ -63,11 +63,16 @@ public final class FamilyNotificationWorker extends Worker {
                     raw = fetchNotifications(userId, token);
                 }
                 JSONArray rows = new JSONArray(raw);
-                if (rows.length() == 0) return Result.success();
+                boolean baselineDone = prefs.getBoolean("notice_baseline_done", !cursor.isEmpty());
+                if (rows.length() == 0) {
+                    if (!baselineDone) prefs.edit().putBoolean("notice_baseline_done", true).apply();
+                    return Result.success();
+                }
 
                 String newest = rows.getJSONObject(0).optString("id", "");
-                if (cursor.isEmpty()) {
-                    prefs.edit().putString("last_notice_id", newest).apply();
+                if (!baselineDone) {
+                    prefs.edit().putString("last_notice_id", newest)
+                        .putBoolean("notice_baseline_done", true).apply();
                     return Result.success();
                 }
 
@@ -94,7 +99,7 @@ public final class FamilyNotificationWorker extends Worker {
     private String fetchNotifications(String userId, String token) throws Exception {
         return SupabaseApi.call("GET",
             "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
-                + userId + "&order=created_at.desc&limit=8",
+                + userId + "&order=created_at.desc&limit=50",
             null, token, null);
     }
 
