@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private boolean uploadIndeterminate=false;
     private ScrollView scroll;
     private boolean light;
+    private float textScale = 1.0f;
     private boolean registerMode;
     private boolean musicEnabled;
     private boolean musicStarting;
@@ -137,8 +138,9 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("gz_family_native", MODE_PRIVATE);
         lastNoticeId = prefs.getString("last_notice_id", "");
-        noticeBaselineReady = true;
+        noticeBaselineReady = prefs.getBoolean("notice_baseline_done", !lastNoticeId.isEmpty());
         light = prefs.getBoolean("light_theme", false);
+        textScale = prefs.getInt("text_scale_percent", 100) / 100f;
         musicEnabled = prefs.getBoolean("music_enabled", false);
         activeMusicPath=prefs.getString("active_music_path","");
         activeTrackTitle=prefs.getString("active_track_title","");
@@ -375,16 +377,16 @@ public class MainActivity extends Activity {
             String savedUsername=prefs.getString("saved_username","");
             String savedDisplayName=prefs.getString("display_name",displayName);
             String savedFamilyPasscode=prefs.getString("family_passcode","");
-            String savedNoticeId=prefs.getString("last_notice_id","");
             boolean savedLight=prefs.getBoolean("light_theme",false);
+            int savedTextScale=prefs.getInt("text_scale_percent",100);
             int savedMusicVolume=prefs.getInt("music_volume",55);
             prefs.edit().clear().putString("saved_username",savedUsername)
                 .putString("display_name",savedDisplayName)
                 .putString("family_passcode",savedFamilyPasscode)
-                .putString("last_notice_id",savedNoticeId)
                 .putBoolean("light_theme",savedLight)
+                .putInt("text_scale_percent",savedTextScale)
                 .putInt("music_volume",savedMusicVolume).apply();
-            lastNoticeId=savedNoticeId;noticeBaselineReady=!savedNoticeId.isEmpty();
+            lastNoticeId="";noticeBaselineReady=false;
             registerMode=savedUsername.isEmpty();
             runOnUiThread(() -> showAuth());
         });
@@ -1135,6 +1137,23 @@ public class MainActivity extends Activity {
         theme.addView(button(light?"فعال‌سازی حالت مشکی و طلایی":"فعال‌سازی حالت سفید و قرمز",false,()->{
             light=!light;prefs.edit().putBoolean("light_theme",light).apply();showPage("settings");
         }));
+        LinearLayout accessibility=card();
+        accessibility.addView(text("اندازه نوشته‌ها",16,fg,true));gap(accessibility,5);
+        TextView scaleLabel=text("اندازه فعلی: "+Math.round(textScale*100)+"٪",12,muted,false);
+        accessibility.addView(scaleLabel);
+        accessibility.addView(text("برای خوانایی بهتر، اندازه متن را بیشتر کن.",11,muted,false));
+        SeekBar fontScale=new SeekBar(this);fontScale.setMax(50);
+        fontScale.setProgress(Math.max(0,Math.min(50,Math.round(textScale*100)-100)));
+        fontScale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int p,boolean fromUser){scaleLabel.setText("اندازه فعلی: "+(100+p)+"٪");}
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){
+                textScale=(100+s.getProgress())/100f;
+                prefs.edit().putInt("text_scale_percent",Math.round(textScale*100)).apply();
+                showPage(currentPage);
+            }
+        });
+        accessibility.addView(fontScale);
         LinearLayout music=card();music.addView(text("موسیقی پس‌زمینه",16,fg,true));gap(music,7);
         music.addView(text(musicPath.isEmpty()?"مدیر هنوز موسیقی خانواده را انتخاب نکرده است.":"موسیقی خانواده تنظیم شده است.",12,muted,false));gap(music,8);
         music.addView(button(musicEnabled?"خاموش‌کردن موسیقی":"پخش موسیقی",true,()->toggleMusic()));
@@ -1202,6 +1221,7 @@ public class MainActivity extends Activity {
         if(rows.length()==0){
             LinearLayout c=card();
             c.addView(text(canMarkRead?"اعلان جدیدی وجود ندارد.":"اعلان ذخیره‌شده‌ای وجود ندارد.",13,muted,false));
+            content.addView(c);
             return;
         }
         for(int i=0;i<rows.length();i++){
@@ -1653,15 +1673,16 @@ public class MainActivity extends Activity {
             async(() -> {
                 synchronized (FamilyNotificationWorker.class) {
                 lastNoticeId = prefs.getString("last_notice_id", lastNoticeId);
-                noticeBaselineReady = true;
+                noticeBaselineReady = prefs.getBoolean("notice_baseline_done", !lastNoticeId.isEmpty());
                 String raw = api("GET", "/rest/v1/family_notifications?select=id,title,message&user_id=eq."
-                    + enc(userId) + "&order=created_at.desc&limit=8", null, null);
+                    + enc(userId) + "&order=created_at.desc&limit=50", null, null);
                 JSONArray rows = new JSONArray(raw);
                 if (rows.length() > 0) {
                     if (!noticeBaselineReady) {
                         lastNoticeId = rows.getJSONObject(0).optString("id", "");
                         noticeBaselineReady = true;
-                        prefs.edit().putString("last_notice_id", lastNoticeId).apply();
+                        prefs.edit().putString("last_notice_id", lastNoticeId)
+                            .putBoolean("notice_baseline_done", true).apply();
                     } else {
                         java.util.ArrayList<JSONObject> fresh = new java.util.ArrayList<>();
                         for (int i = 0; i < rows.length(); i++) {
@@ -1679,6 +1700,9 @@ public class MainActivity extends Activity {
                         lastNoticeId = rows.getJSONObject(0).optString("id", lastNoticeId);
                         prefs.edit().putString("last_notice_id", lastNoticeId).apply();
                     }
+                } else if (!noticeBaselineReady) {
+                    noticeBaselineReady = true;
+                    prefs.edit().putBoolean("notice_baseline_done", true).apply();
                 }
                 }
             });
@@ -1728,7 +1752,8 @@ public class MainActivity extends Activity {
     @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
     @Override protected void onResume(){
         super.onResume();
-        lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;
+        lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);
+        noticeBaselineReady=prefs.getBoolean("notice_baseline_done",!lastNoticeId.isEmpty());
         boolean onlineNow=isOnline();
         boolean changed=onlineNow!=lastOnlineState;
         if(!familyId.isEmpty()){
@@ -1769,12 +1794,12 @@ public class MainActivity extends Activity {
 
     private EditText field(String hint,int type){
         EditText e=new EditText(this);e.setSingleLine(type!= (InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE));
-        e.setHint(hint);e.setTextColor(fg);e.setHintTextColor(muted);e.setTextSize(14);
+        e.setHint(hint);e.setTextColor(fg);e.setHintTextColor(muted);e.setTextSize(14*textScale);
         e.setInputType(type);e.setPadding(dp(13),dp(9),dp(13),dp(9));e.setBackground(shape(bg,12,light?Color.rgb(220,220,226):Color.rgb(58,56,51)));
         e.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);return e;
     }
     private TextView text(String value,int size,int color,boolean bold){
-        TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);
+        TextView t=new TextView(this);t.setText(value);t.setTextSize(size*textScale);t.setTextColor(color);
         t.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);t.setTextDirection(View.TEXT_DIRECTION_RTL);
         t.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));return t;
     }
