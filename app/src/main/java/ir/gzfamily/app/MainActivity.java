@@ -771,7 +771,7 @@ public class MainActivity extends Activity {
             case "members": buildMembers();break;
             case "admin": buildAdmin();break;
             case "settings": buildSettings();break;
-            case "notifications": buildNotifications();break;
+            case "notifications": buildNotificationsSafely();break;
             default: buildHome();
         }
         if (!"music_player".equals(page)) {
@@ -1197,58 +1197,96 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void buildNotificationsSafely() {
+        final LinearLayout target = content;
+        try {
+            buildNotifications();
+        } catch (Throwable failure) {
+            try {
+                target.removeAllViews();
+                TextView message = text("نمایش اعلان‌ها با خطا روبه‌رو شد. به خانه برگرد و دوباره امتحان کن.",13,muted,false);
+                target.addView(message);
+            } catch (Throwable ignored) {}
+        }
+    }
+
     private void buildNotifications() {
-        title("اعلان‌ها","درخواست عضویت، فعالیت‌ها و اطلاعیه‌های خانواده");
         final LinearLayout pageContent = content;
+        title("اعلان‌ها","درخواست عضویت، فعالیت‌ها و اطلاعیه‌های خانواده");
         final TextView loading = text("در حال دریافت اعلان‌ها…",12,muted,false);
         pageContent.addView(loading);
+        JSONArray cached = readCachedArray("notifications");
         if (!isOnline()) {
+            renderNotificationsInto(pageContent,cached,false);
             pageContent.removeView(loading);
-            renderNotifications(readCachedArray("notifications"),false);
             return;
         }
         async(() -> {
+            JSONArray rows;
+            boolean fresh = true;
             try {
                 String response = api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
                         +enc(userId)+"&order=created_at.desc&limit=50",null,null);
-                JSONArray rows = new JSONArray(response);
+                rows = new JSONArray(response);
                 saveCachedArray("notifications",rows);
-                runOnUiThread(() -> {
-                    if (!"notifications".equals(currentPage) || content != pageContent) return;
-                    pageContent.removeView(loading);
-                    renderNotifications(rows,true);
-                });
             } catch (Exception error) {
-                JSONArray cached = readCachedArray("notifications");
-                runOnUiThread(() -> {
-                    if (!"notifications".equals(currentPage) || content != pageContent) return;
-                    pageContent.removeView(loading);
-                    renderNotifications(cached,false);
-                    toast(cached.length() > 0
-                        ? "اتصال به اعلان‌ها برقرار نشد؛ نسخهٔ ذخیره‌شده نمایش داده شد."
-                        : "دریافت اعلان‌ها ناموفق بود. دوباره تلاش کن.");
-                });
+                rows = cached;
+                fresh = false;
             }
+            final JSONArray result = rows;
+            final boolean canMarkRead = fresh;
+            runOnUiThread(() -> {
+                if (!"notifications".equals(currentPage) || content != pageContent || isFinishing()) return;
+                try {
+                    pageContent.removeView(loading);
+                    renderNotificationsInto(pageContent,result,canMarkRead);
+                } catch (Throwable failure) {
+                    pageContent.removeAllViews();
+                    pageContent.addView(text("اعلان‌ها فعلاً قابل نمایش نیستند.",13,muted,false));
+                }
+            });
         });
     }
 
-    private void renderNotifications(JSONArray rows,boolean canMarkRead) {
-        if(rows.length()==0){
-            LinearLayout c=card();
-            c.addView(text(canMarkRead?"اعلان جدیدی وجود ندارد.":"اعلان ذخیره‌شده‌ای وجود ندارد.",13,muted,false));
-            content.addView(c);
+    private void renderNotificationsInto(LinearLayout target,JSONArray rows,boolean canMarkRead) {
+        if (rows == null || rows.length() == 0) {
+            LinearLayout empty = column();
+            empty.setPadding(dp(15),dp(14),dp(15),dp(14));
+            empty.setBackground(shape(panel,17,light?Color.rgb(235,235,239):Color.rgb(43,42,39)));
+            empty.addView(text(canMarkRead?"اعلان جدیدی وجود ندارد.":"اعلان ذخیره‌شده‌ای وجود ندارد.",13,muted,false));
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1,-2);
+            ep.bottomMargin = dp(11);
+            target.addView(empty,ep);
             return;
         }
-        for(int i=0;i<rows.length();i++){
-            try{
-                JSONObject n=rows.getJSONObject(i);LinearLayout c=card();
-                c.addView(text(n.optString("title"),15,fg,true));gap(c,4);
-                c.addView(text(n.optString("message"),12,muted,false));gap(c,7);
-                c.addView(text(n.optString("created_at"),10,muted,false));
-                if(canMarkRead&&n.isNull("read_at")){
-                    c.addView(button("علامت‌گذاری به‌عنوان خوانده‌شده",false,()->markNotification(n.optString("id"))));
+        for (int i=0;i<rows.length();i++) {
+            JSONObject item = rows.optJSONObject(i);
+            if (item == null) continue;
+            LinearLayout entry = column();
+            entry.setPadding(dp(15),dp(14),dp(15),dp(14));
+            entry.setBackground(shape(panel,17,light?Color.rgb(235,235,239):Color.rgb(43,42,39)));
+            String heading = item.optString("title","اعلان خانواده");
+            String body = item.optString("message","");
+            entry.addView(text(heading,15,fg,true));
+            if (!body.isEmpty()) {
+                gap(entry,5);
+                entry.addView(text(body,12,muted,false));
+            }
+            String created = item.optString("created_at","");
+            if (!created.isEmpty()) {
+                gap(entry,7);
+                entry.addView(text(created,10,muted,false));
+            }
+            if (canMarkRead && item.isNull("read_at")) {
+                final String notificationId = item.optString("id","");
+                if (!notificationId.isEmpty()) {
+                    gap(entry,7);
+                    entry.addView(button("علامت‌گذاری به‌عنوان خوانده‌شده",false,()->markNotification(notificationId)));
                 }
-            }catch(Exception ignored){}
+            }
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1,-2);
+            ep.bottomMargin = dp(11);
+            target.addView(entry,ep);
         }
     }
 
