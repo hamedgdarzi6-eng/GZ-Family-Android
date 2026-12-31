@@ -895,6 +895,9 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(7),0,0,0);actions.addView(del,p);
         }
         c.addView(actions);
+        gap(c,7);
+        c.addView(button(isOfflineMediaSaved(path)?"ذخیره‌شده برای آفلاین":"ذخیره برای استفاده آفلاین",
+                false,()->downloadForOffline(path,name,mime)));
     }
 
 
@@ -1113,6 +1116,7 @@ public class MainActivity extends Activity {
     }
 
     private void saveFamilyPasscode(String passcode) {
+        if(!isOnline()){toast("تغییر رمز عضویت به اینترنت نیاز دارد.");return;}
         if(passcode==null||passcode.length()<10||passcode.length()>128){
             toast("رمز مشترک باید بین ۱۰ تا ۱۲۸ نویسه باشد.");return;
         }
@@ -1157,6 +1161,7 @@ public class MainActivity extends Activity {
     }
 
     private void reviewRequest(String id,boolean approve) {
+        if(!isOnline()){toast("بررسی درخواست به اینترنت نیاز دارد.");return;}
         async(() -> {
             JSONObject body=new JSONObject().put("p_request_id",id).put("p_approve",approve);
             api("POST","/rest/v1/rpc/review_family_join_request",body,null);
@@ -1165,6 +1170,7 @@ public class MainActivity extends Activity {
     }
 
     private void manageMember(JSONObject m) {
+        if(!isOnline()){toast("مدیریت اعضا به اینترنت نیاز دارد.");return;}
         String target=m.optString("user_id");
         String currentRole=m.optString("role","member");
         new AlertDialog.Builder(this).setTitle(m.optString("display_name","عضو خانواده"))
@@ -1192,6 +1198,7 @@ public class MainActivity extends Activity {
     }
 
     private void showActivityLogs() {
+        if(!isOnline()){toast("گزارش فعالیت برای دریافت به اینترنت نیاز دارد.");return;}
         new AlertDialog.Builder(this).setTitle("گزارش فعالیت")
             .setMessage("گزارش زمان ورود و فعالیت‌ها در حال دریافت است.")
             .setPositiveButton("نمایش", (d,w)->{
@@ -1254,7 +1261,7 @@ public class MainActivity extends Activity {
             uploadInProgress=true;uploadFileName=fileName;
             showPage(currentPage);
             updateUploadProgress("آماده‌سازی ارسال…",0,false);
-            async(() -> {
+            uploadWorker.execute(() -> {
                 try { uploadSelected(uri,purpose,fileName,fileSize); }
                 catch(Exception e){ runOnUiThread(()->{uploadInProgress=false;showPage(currentPage);toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
             });
@@ -1270,11 +1277,24 @@ public class MainActivity extends Activity {
         String path=familyId+"/"+userId+"/"+System.currentTimeMillis()+"_"+safe;
         InputStream input=getContentResolver().openInputStream(uri);
         if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
-        SupabaseApi.upload(path,input,size,mime,accessToken,(sent,total)->runOnUiThread(()->{
-            if(total>0){int percent=(int)Math.min(100,(sent*100L)/total);
-                updateUploadProgress(formatSize(sent)+" از "+formatSize(total)+"  •  "+percent+"٪",percent,false);}
-            else updateUploadProgress(formatSize(sent)+" ارسال شده",0,true);
-        }));
+        if(size<0) throw new Exception("حجم فایل توسط فایل‌منیجر مشخص نشد؛ نمی‌توان ارسالِ ادامه‌پذیر را فعال کرد.");
+        String resumePrefKey="gz_tus_upload_url_"+Integer.toHexString(path.hashCode());
+        String previousUploadUrl=prefs.getString(resumePrefKey,"");
+        SupabaseApi.uploadResumable(path,size,mime,accessToken,previousUploadUrl,
+            () -> getContentResolver().openInputStream(uri),
+            (sent,total)->runOnUiThread(()->{
+                int percent=(int)Math.min(100,(sent*100L)/total);
+                updateUploadProgress(formatSize(sent)+" از "+formatSize(total)+"  •  "+percent+"٪",percent,false);
+            }),
+            new SupabaseApi.NetworkChecker(){
+                public boolean isOnline(){return MainActivity.this.isOnline();}
+                public void onPaused(){runOnUiThread(()->updateUploadProgress("اینترنت قطع شده؛ ارسال در همین نقطه متوقف است و منتظر اتصال می‌ماند.",uploadProgressBar==null?0:uploadProgressBar.getProgress(),false));}
+                public void onResumed(){runOnUiThread(()->updateUploadProgress("اتصال برقرار شد؛ ادامه ارسال…",uploadProgressBar==null?0:uploadProgressBar.getProgress(),false));}
+                public void onUploadUrl(String url){
+                    if(url==null||url.isEmpty())prefs.edit().remove(resumePrefKey).apply();
+                    else prefs.edit().putString(resumePrefKey,url).apply();
+                }
+            });
         if(!"logo".equals(purpose)&&!"welcome".equals(purpose)&&!"music_track".equals(purpose)) {
             JSONObject record=new JSONObject().put("family_id",familyId).put("storage_path",path)
                     .put("original_name",original).put("mime_type",mime).put("size_bytes",Math.max(size,0))
@@ -1328,6 +1348,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadSignedImage(String path,ImageView target) {
+        if(!isOnline()) return;
         async(() -> {
             String signed=SupabaseApi.sign(path,accessToken);
             java.net.HttpURLConnection connection=(java.net.HttpURLConnection)new java.net.URL(signed).openConnection();
@@ -1366,6 +1387,10 @@ public class MainActivity extends Activity {
     }
 
     private void downloadFile(String path,String name,String mime) {
+        if(!isOnline()){
+            toast(isOfflineMediaSaved(path)?"این فایل در حافظه آفلاین برنامه ذخیره شده است.":"برای دانلود این فایل به اینترنت وصل شو.");
+            return;
+        }
         async(() -> {
             String signed=SupabaseApi.sign(path,accessToken);
             runOnUiThread(()->{
@@ -1465,6 +1490,7 @@ public class MainActivity extends Activity {
     }
 
     private void downloadForOffline(String path,String name,String mime) {
+        if(isOfflineMediaSaved(path)){toast("این فایل از قبل برای استفاده آفلاین ذخیره شده است.");return;}
         if(!isOnline()){toast("برای ذخیره آفلاین ابتدا به اینترنت وصل شو.");return;}
         async(() -> {
             File folder=new File(getFilesDir(),"offline_media");
