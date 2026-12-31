@@ -1216,7 +1216,7 @@ public class MainActivity extends Activity {
         final TextView loading = text("در حال دریافت اعلان‌ها…",12,muted,false);
         pageContent.addView(loading);
         JSONArray cached = readCachedArray("notifications");
-        if (!isOnline()) {
+        if (!isOnline() || accessToken.isEmpty() || userId.isEmpty()) {
             renderNotificationsInto(pageContent,cached,false);
             pageContent.removeView(loading);
             return;
