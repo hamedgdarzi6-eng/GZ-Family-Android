@@ -1199,21 +1199,36 @@ public class MainActivity extends Activity {
 
     private void buildNotifications() {
         title("اعلان‌ها","درخواست عضویت، فعالیت‌ها و اطلاعیه‌های خانواده");
-        TextView loading=text("در حال دریافت اعلان‌ها…",12,muted,false);content.addView(loading);
-        if(!isOnline()){
-            content.removeView(loading);
+        final LinearLayout pageContent = content;
+        final TextView loading = text("در حال دریافت اعلان‌ها…",12,muted,false);
+        pageContent.addView(loading);
+        if (!isOnline()) {
+            pageContent.removeView(loading);
             renderNotifications(readCachedArray("notifications"),false);
             return;
         }
         async(() -> {
-            JSONArray rows=new JSONArray(api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
-                    +enc(userId)+"&order=created_at.desc&limit=50",null,null));
-            saveCachedArray("notifications",rows);
-            runOnUiThread(()->{
-                if(!"notifications".equals(currentPage))return;
-                content.removeView(loading);
-                renderNotifications(rows,true);
-            });
+            try {
+                String response = api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
+                        +enc(userId)+"&order=created_at.desc&limit=50",null,null);
+                JSONArray rows = new JSONArray(response);
+                saveCachedArray("notifications",rows);
+                runOnUiThread(() -> {
+                    if (!"notifications".equals(currentPage) || content != pageContent) return;
+                    pageContent.removeView(loading);
+                    renderNotifications(rows,true);
+                });
+            } catch (Exception error) {
+                JSONArray cached = readCachedArray("notifications");
+                runOnUiThread(() -> {
+                    if (!"notifications".equals(currentPage) || content != pageContent) return;
+                    pageContent.removeView(loading);
+                    renderNotifications(cached,false);
+                    toast(cached.length() > 0
+                        ? "اتصال به اعلان‌ها برقرار نشد؛ نسخهٔ ذخیره‌شده نمایش داده شد."
+                        : "دریافت اعلان‌ها ناموفق بود. دوباره تلاش کن.");
+                });
+            }
         });
     }
 
