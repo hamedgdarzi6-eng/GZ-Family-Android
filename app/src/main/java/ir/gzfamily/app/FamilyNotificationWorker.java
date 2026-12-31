@@ -158,7 +158,7 @@ public final class FamilyNotificationWorker extends Worker {
         PendingIntent pending = PendingIntent.getActivity(context, id.hashCode(), openApp,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         builder.setContentIntent(pending)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(ir.gzfamily.app.R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(new Notification.BigTextStyle().bigText(message))
