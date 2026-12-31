@@ -556,6 +556,20 @@ public class MainActivity extends Activity {
                 +enc(familyId)+"&order=created_at.desc&limit=200",null,null));
             musicTracks = tracks; saveCachedArray("music_tracks",tracks);
         } catch (Exception ignored) {}
+        if(isAdmin()) {
+            try {
+                JSONArray requests = new JSONArray(api("GET",
+                    "/rest/v1/family_join_requests?select=id,user_id,display_name,invite_method,status,created_at&family_id=eq."
+                    +enc(familyId)+"&status=eq.pending&order=created_at.asc",null,null));
+                cachedRequests=requests; saveCachedArray("requests",requests);
+            } catch(Exception ignored) {}
+        }
+        try {
+            JSONArray notifications = new JSONArray(api("GET",
+                "/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
+                +enc(userId)+"&order=created_at.desc&limit=50",null,null));
+            saveCachedArray("notifications",notifications);
+        } catch(Exception ignored) {}
     }
 
     private void recordVisit() {
@@ -1165,29 +1179,38 @@ public class MainActivity extends Activity {
         TextView loading=text("در حال دریافت اعلان‌ها…",12,muted,false);content.addView(loading);
         if(!isOnline()){
             content.removeView(loading);
-            LinearLayout offline=card();offline.addView(text("برای دریافت اعلان‌های تازه به اینترنت وصل شو.",13,muted,false));
+            renderNotifications(readCachedArray("notifications"),false);
             return;
         }
         async(() -> {
-            String raw=api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
-                    +enc(userId)+"&order=created_at.desc&limit=50",null,null);
-            JSONArray rows=new JSONArray(raw);
+            JSONArray rows=new JSONArray(api("GET","/rest/v1/family_notifications?select=id,title,message,created_at,read_at&user_id=eq."
+                    +enc(userId)+"&order=created_at.desc&limit=50",null,null));
+            saveCachedArray("notifications",rows);
             runOnUiThread(()->{
+                if(!"notifications".equals(currentPage))return;
                 content.removeView(loading);
-                if(rows.length()==0){LinearLayout c=card();c.addView(text("اعلان جدیدی وجود ندارد.",13,muted,false));return;}
-                for(int i=0;i<rows.length();i++){
-                    try{
-                        JSONObject n=rows.getJSONObject(i);LinearLayout c=card();
-                        c.addView(text(n.optString("title"),15,fg,true));gap(c,4);
-                        c.addView(text(n.optString("message"),12,muted,false));gap(c,7);
-                        c.addView(text(n.optString("created_at"),10,muted,false));
-                        if(n.isNull("read_at")){
-                            c.addView(button("علامت‌گذاری به‌عنوان خوانده‌شده",false,()->markNotification(n.optString("id"))));
-                        }
-                    }catch(Exception ignored){}
-                }
+                renderNotifications(rows,true);
             });
         });
+    }
+
+    private void renderNotifications(JSONArray rows,boolean canMarkRead) {
+        if(rows.length()==0){
+            LinearLayout c=card();
+            c.addView(text(canMarkRead?"اعلان جدیدی وجود ندارد.":"اعلان ذخیره‌شده‌ای وجود ندارد.",13,muted,false));
+            return;
+        }
+        for(int i=0;i<rows.length();i++){
+            try{
+                JSONObject n=rows.getJSONObject(i);LinearLayout c=card();
+                c.addView(text(n.optString("title"),15,fg,true));gap(c,4);
+                c.addView(text(n.optString("message"),12,muted,false));gap(c,7);
+                c.addView(text(n.optString("created_at"),10,muted,false));
+                if(canMarkRead&&n.isNull("read_at")){
+                    c.addView(button("علامت‌گذاری به‌عنوان خوانده‌شده",false,()->markNotification(n.optString("id"))));
+                }
+            }catch(Exception ignored){}
+        }
     }
 
     private void reviewRequest(String id,boolean approve) {
@@ -1700,11 +1723,11 @@ public class MainActivity extends Activity {
         super.onResume();
         lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;
         boolean onlineNow=isOnline();
-        lastOnlineState=onlineNow;
+        boolean changed=onlineNow!=lastOnlineState;
         if(!familyId.isEmpty()){
             startNotificationPolling();
             refreshFamilySettings();
-            if(onlineNow!=lastOnlineState) showPage(currentPage);
+            if(changed) showPage(currentPage);
         }
         lastOnlineState=onlineNow;
         if(musicEnabled&&(!activeMusicPath.isEmpty()||!musicPath.isEmpty()))startMusic();
