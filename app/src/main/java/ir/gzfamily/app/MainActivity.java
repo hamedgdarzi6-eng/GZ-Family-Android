@@ -84,6 +84,9 @@ public class MainActivity extends Activity {
     private ProgressBar uploadProgressBar;
     private boolean uploadInProgress=false;
     private String uploadFileName="";
+    private String uploadDetail="آماده‌سازی ارسال…";
+    private int uploadPercent=0;
+    private boolean uploadIndeterminate=false;
     private ScrollView scroll;
     private boolean light;
     private boolean registerMode;
@@ -747,10 +750,11 @@ public class MainActivity extends Activity {
         if(uploadInProgress){
             uploadPanel=column();uploadPanel.setPadding(dp(14),dp(10),dp(14),dp(10));
             uploadPanel.setBackground(shape(panel,15,accent));
-            uploadProgressText=text("در حال ارسال فایل: "+uploadFileName,12,fg,true);
+            uploadProgressText=text("در حال ارسال فایل: "+uploadFileName+"\n"+uploadDetail,12,fg,true);
             uploadPanel.addView(uploadProgressText);
             uploadProgressBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            uploadProgressBar.setMax(100);uploadProgressBar.setProgress(0);
+            uploadProgressBar.setMax(100);uploadProgressBar.setProgress(uploadPercent);
+            uploadProgressBar.setIndeterminate(uploadIndeterminate);
             LinearLayout.LayoutParams up=new LinearLayout.LayoutParams(-1,dp(8));up.topMargin=dp(8);uploadPanel.addView(uploadProgressBar,up);
             LinearLayout.LayoutParams upp=new LinearLayout.LayoutParams(-1,-2);upp.setMargins(dp(14),dp(5),dp(14),dp(5));root.addView(uploadPanel,upp);
         } else {uploadPanel=null;uploadProgressText=null;uploadProgressBar=null;}
@@ -1312,11 +1316,12 @@ public class MainActivity extends Activity {
             String fileName=getDisplayName(uri);
             long fileSize=getFileSize(uri);
             uploadInProgress=true;uploadFileName=fileName;
+            uploadDetail="آماده‌سازی ارسال…";uploadPercent=0;uploadIndeterminate=false;
             showPage(currentPage);
             updateUploadProgress("آماده‌سازی ارسال…",0,false);
             uploadWorker.execute(() -> {
                 try { uploadSelected(uri,purpose,fileName,fileSize); }
-                catch(Exception e){ runOnUiThread(()->{uploadInProgress=false;showPage(currentPage);toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
+                catch(Exception e){ runOnUiThread(()->{uploadInProgress=false;uploadFileName="";uploadDetail="";uploadPercent=0;uploadIndeterminate=false;showPage(currentPage);toast("ارسال فایل ناموفق بود: "+e.getMessage());}); }
             });
         }
     }
@@ -1370,14 +1375,17 @@ public class MainActivity extends Activity {
             if("welcome".equals(purpose)) welcomeImagePath=path;
         }
         String saved=original;
-        runOnUiThread(()->{uploadInProgress=false;uploadFileName="";archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
+        runOnUiThread(()->{uploadInProgress=false;uploadFileName="";uploadDetail="";uploadPercent=0;uploadIndeterminate=false;archiveFilter="all";toast("فایل با موفقیت بارگذاری شد: "+saved);showPage("music_track".equals(purpose)?"music":"archive");});
     }
 
     private void updateUploadProgress(String detail,int percent,boolean indeterminate){
+        uploadDetail=detail==null?"":detail;
+        uploadIndeterminate=indeterminate;
+        if(!indeterminate)uploadPercent=Math.max(0,Math.min(100,percent));
         if(!uploadInProgress||uploadProgressText==null||uploadProgressBar==null)return;
-        uploadProgressText.setText("در حال ارسال فایل: "+uploadFileName+"\n"+detail);
-        uploadProgressBar.setIndeterminate(indeterminate);
-        if(!indeterminate)uploadProgressBar.setProgress(percent);
+        uploadProgressText.setText("در حال ارسال فایل: "+uploadFileName+"\n"+uploadDetail);
+        uploadProgressBar.setIndeterminate(uploadIndeterminate);
+        if(!uploadIndeterminate)uploadProgressBar.setProgress(uploadPercent);
     }
 
     private String getDisplayName(Uri uri) {
