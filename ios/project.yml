@@ -1,0 +1,27 @@
+name: GZFamily
+options:
+  bundleIdPrefix: ir.gzfamily
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  GZFamily:
+    type: application
+    platform: iOS
+    sources:
+      - path: GZFamily
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ir.gzfamily.app
+        PRODUCT_NAME: GZ Family
+        SWIFT_VERSION: 5.0
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: GZ Family
+        INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: GZFamily/Info.plist
+      properties:
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
