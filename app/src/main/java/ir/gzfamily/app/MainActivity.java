@@ -24,6 +24,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.NetworkRequest;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Build;
@@ -123,6 +124,9 @@ public class MainActivity extends Activity {
     private final Handler noticeHandler = new Handler(Looper.getMainLooper());
     private boolean noticeBaselineReady = false;
     private String lastNoticeId = "";
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback connectivityCallback;
+    private boolean lastOnlineState = true;
 
     private interface Job { void run() throws Exception; }
 
@@ -144,6 +148,7 @@ public class MainActivity extends Activity {
         displayName = prefs.getString("display_name", "");
         registerMode = prefs.getString("saved_username", "").isEmpty();
         applyPalette();
+        registerConnectivityMonitor();
         createNoticeChannel();
         Constraints notificationConstraints = new Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build();
@@ -475,6 +480,7 @@ public class MainActivity extends Activity {
                     if ("approved".equals(memberStatus)) {
                         loadFamilyDetails();
                         saveCachedContext();
+                        if (isOnline()) warmOfflineCache();
                         if (isOnline()) recordVisit();
                         if (isOnline()) startNotificationPolling();
                         runOnUiThread(() -> showPage("home"));
@@ -527,6 +533,29 @@ public class MainActivity extends Activity {
             if ("null".equals(welcomeImagePath)) welcomeImagePath="";
         }
         saveCachedContext();
+    }
+
+
+    private void warmOfflineCache() {
+        if (!isOnline() || familyId.isEmpty()) return;
+        try {
+            JSONArray files = new JSONArray(api("GET",
+                "/rest/v1/family_files?select=id,storage_path,original_name,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
+                +enc(familyId)+"&order=created_at.desc&limit=200",null,null));
+            cachedFiles = files; saveCachedArray("files",files);
+        } catch (Exception ignored) {}
+        try {
+            JSONArray members = new JSONArray(api("GET",
+                "/rest/v1/family_members?select=user_id,role,member_status,display_name,joined_at&family_id=eq."
+                +enc(familyId)+"&order=joined_at.asc",null,null));
+            cachedMembers = members; saveCachedArray("members",members);
+        } catch (Exception ignored) {}
+        try {
+            JSONArray tracks = new JSONArray(api("GET",
+                "/rest/v1/family_music_tracks?select=id,storage_path,title,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
+                +enc(familyId)+"&order=created_at.desc&limit=200",null,null));
+            musicTracks = tracks; saveCachedArray("music_tracks",tracks);
+        } catch (Exception ignored) {}
     }
 
     private void recordVisit() {
@@ -1276,9 +1305,10 @@ public class MainActivity extends Activity {
         long size=getFileSize(uri);
         String safe=original.replaceAll("[^A-Za-z0-9._-]","_");
         String path=familyId+"/"+userId+"/"+System.currentTimeMillis()+"_"+safe;
-        InputStream input=getContentResolver().openInputStream(uri);
-        if(input==null) throw new Exception("خواندن فایل ممکن نشد.");
         if(size<0) throw new Exception("حجم فایل توسط فایل‌منیجر مشخص نشد؛ نمی‌توان ارسالِ ادامه‌پذیر را فعال کرد.");
+        try(InputStream check=getContentResolver().openInputStream(uri)){
+            if(check==null) throw new Exception("خواندن فایل ممکن نشد.");
+        }
         String resumePrefKey="gz_tus_upload_url_"+Integer.toHexString(path.hashCode());
         String previousUploadUrl=prefs.getString(resumePrefKey,"");
         SupabaseApi.uploadResumable(path,size,mime,accessToken,previousUploadUrl,
@@ -1532,6 +1562,47 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void registerConnectivityMonitor() {
+        if (Build.VERSION.SDK_INT < 21) return;
+        try {
+            connectivityManager=(ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+            if(connectivityManager==null)return;
+            NetworkRequest request=new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
+            connectivityCallback=new ConnectivityManager.NetworkCallback(){
+                @Override public void onAvailable(Network network){handleConnectivityChange();}
+                @Override public void onLost(Network network){handleConnectivityChange();}
+                @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities caps){handleConnectivityChange();}
+            };
+            connectivityManager.registerNetworkCallback(request,connectivityCallback);
+        } catch(Exception ignored) {}
+    }
+
+    private void handleConnectivityChange() {
+        noticeHandler.postDelayed(() -> {
+            boolean onlineNow=isOnline();
+            if(onlineNow==lastOnlineState)return;
+            lastOnlineState=onlineNow;
+            if(!familyId.isEmpty()){
+                if(onlineNow){
+                    startNotificationPolling();
+                    refreshFamilySettings();
+                    async(()->warmOfflineCache());
+                }
+                runOnUiThread(()->showPage(currentPage));
+            }
+        },900);
+    }
+
+    private void unregisterConnectivityMonitor() {
+        try {
+            if(connectivityManager!=null&&connectivityCallback!=null)
+                connectivityManager.unregisterNetworkCallback(connectivityCallback);
+        } catch(Exception ignored) {}
+        connectivityCallback=null;
+    }
+
     private void createNoticeChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager manager = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
@@ -1629,6 +1700,7 @@ public class MainActivity extends Activity {
         super.onResume();
         lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;
         boolean onlineNow=isOnline();
+        lastOnlineState=onlineNow;
         if(!familyId.isEmpty()){
             startNotificationPolling();
             refreshFamilySettings();
@@ -1705,6 +1777,7 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
+        unregisterConnectivityMonitor();
         stopMusic();if(recordAnimator!=null)recordAnimator.cancel();worker.shutdownNow();uploadWorker.shutdownNow();super.onDestroy();
     }
 }
