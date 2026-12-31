@@ -1718,7 +1718,6 @@ public class MainActivity extends Activity {
     }
     private void stopMusic(){stopMusicPlayerOnly();}
     @Override protected void onStop(){super.onStop();stopMusic();stopNotificationPolling();}
-    private boolean lastOnlineState = true;
     @Override protected void onResume(){
         super.onResume();
         lastNoticeId=prefs.getString("last_notice_id",lastNoticeId);noticeBaselineReady=true;
