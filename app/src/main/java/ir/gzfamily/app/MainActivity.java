@@ -755,6 +755,12 @@ public class MainActivity extends Activity {
         nav.addView(v,new LinearLayout.LayoutParams(0,-2,1));
     }
 
+    private void renderHomeCounters(int fileCount,int memberCount){
+        LinearLayout stats=column();stats.setPadding(dp(14),dp(13),dp(14),dp(13));stats.setBackground(shape(panel,16,0));
+        stats.addView(text("آرشیو: "+fileCount+" فایل    •    اعضای تأییدشده: "+memberCount,13,accent,true));
+        if(content!=null) content.addView(stats,2);
+    }
+
     private void buildHome() {
         title("سلام، "+(displayName.isEmpty()?"خوش آمدی":displayName),welcomeMessage);
         if (!welcomeImagePath.isEmpty()) {
@@ -787,15 +793,15 @@ public class MainActivity extends Activity {
     }
 
     private void loadHomeCounters() {
+        if(!isOnline()){
+            renderHomeCounters(cachedFiles.length(),cachedMembers.length());
+            return;
+        }
         async(() -> {
             String f=api("GET","/rest/v1/family_files?select=id&family_id=eq."+enc(familyId),null,null);
             String m=api("GET","/rest/v1/family_members?select=user_id&family_id=eq."+enc(familyId)+"&member_status=eq.approved",null,null);
             JSONArray files=new JSONArray(f),members=new JSONArray(m);
-            runOnUiThread(()->{
-                LinearLayout stats=column();stats.setPadding(dp(14),dp(13),dp(14),dp(13));stats.setBackground(shape(panel,16,0));
-                stats.addView(text("آرشیو: "+files.length()+" فایل    •    اعضای تأییدشده: "+members.length(),13,accent,true));
-                if(content!=null) content.addView(stats,2);
-            });
+            runOnUiThread(()->renderHomeCounters(files.length(),members.length()));
         });
     }
 
@@ -810,8 +816,7 @@ public class MainActivity extends Activity {
         first.addView(videoButton,videoParams);upload.addView(first);gap(upload,7);
         LinearLayout second=row();
         second.addView(button("افزودن سند",false,()->chooseFile("document")),new LinearLayout.LayoutParams(0,-2,1));
-        second.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")),new LinearLayout.LayoutParams(0,-2,1));upload.addView(second);gap(upload,7);
-        upload.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")));
+        second.addView(button("انتخاب هر نوع فایل",false,()->chooseFile("file")),new LinearLayout.LayoutParams(0,-2,1));upload.addView(second);
 
         LinearLayout filters=row();filters.setPadding(0,dp(2),0,dp(8));
         addArchiveFilter(filters,"همه","all");
@@ -819,27 +824,36 @@ public class MainActivity extends Activity {
         addArchiveFilter(filters,"ویدئوها","video");
         addArchiveFilter(filters,"اسناد","document");
         content.addView(filters);
-
-        TextView loading=text("در حال دریافت فهرست فایل‌ها…",12,muted,false);content.addView(loading);
+        LinearLayout listing=column();content.addView(listing);
+        cachedFiles=readCachedArray("files");
+        renderArchiveFiles(listing);
+        if (!isOnline()) return;
         async(() -> {
-            String raw=api("GET","/rest/v1/family_files?select=id,storage_path,original_name,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
-                    +enc(familyId)+"&order=created_at.desc&limit=200",null,null);
-            cachedFiles=new JSONArray(raw);
-            runOnUiThread(()->{
-                content.removeView(loading);
-                int shown=0;
-                for(int i=0;i<cachedFiles.length();i++){
-                    try{
-                        JSONObject item=cachedFiles.getJSONObject(i);
-                        if(matchesArchiveFilter(item)){addFileCard(item);shown++;}
-                    }catch(Exception ignored){}
-                }
-                if(shown==0){
-                    LinearLayout empty=card();
-                    empty.addView(text(cachedFiles.length()==0?"هنوز فایلی در آرشیو نیست.":"در این دسته فایلی وجود ندارد.",14,muted,false));
-                }
-            });
+            try {
+                JSONArray fresh=new JSONArray(api("GET","/rest/v1/family_files?select=id,storage_path,original_name,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."
+                        +enc(familyId)+"&order=created_at.desc&limit=200",null,null));
+                cachedFiles=fresh;
+                saveCachedArray("files",fresh);
+                runOnUiThread(()->{if("archive".equals(currentPage))renderArchiveFiles(listing);});
+            } catch(Exception e) {
+                runOnUiThread(()->{if("archive".equals(currentPage))toast("فهرست ذخیره‌شده نمایش داده می‌شود.");});
+            }
         });
+    }
+
+    private void renderArchiveFiles(LinearLayout listing) {
+        listing.removeAllViews();
+        int shown=0;
+        for(int i=0;i<cachedFiles.length();i++){
+            try{
+                JSONObject item=cachedFiles.getJSONObject(i);
+                if(matchesArchiveFilter(item)){addFileCard(item,listing);shown++;}
+            }catch(Exception ignored){}
+        }
+        if(shown==0){
+            LinearLayout empty=card(listing);
+            empty.addView(text(cachedFiles.length()==0?"هنوز فایلی در آرشیو ذخیره نشده است.":"در این دسته فایلی وجود ندارد.",13,muted,false));
+        }
     }
 
     private void addArchiveFilter(LinearLayout row,String label,String filter){
@@ -860,11 +874,13 @@ public class MainActivity extends Activity {
         return !mime.startsWith("image/")&&!mime.startsWith("video/")&&!mime.startsWith("audio/");
     }
 
-    private void addFileCard(JSONObject f) {
+    private void addFileCard(JSONObject f) { addFileCard(f, content); }
+
+    private void addFileCard(JSONObject f, LinearLayout parent) {
         String id=f.optString("id"),path=f.optString("storage_path"),name=f.optString("original_name","فایل");
         String mime=f.optString("mime_type","");String uploader=f.optString("uploaded_by","");
         long size=f.optLong("size_bytes",0);
-        LinearLayout c=card();c.addView(text(name,14,fg,true));gap(c,4);
+        LinearLayout c=card(parent);c.addView(text(name,14,fg,true));gap(c,4);
         c.addView(text(mime+"   •   "+formatSize(size),11,muted,false));gap(c,9);
         LinearLayout actions=row();
         TextView download=button("دانلود",true,()->downloadFile(path,name,mime));
@@ -877,6 +893,7 @@ public class MainActivity extends Activity {
     }
 
 
+
     private void buildMusicLibrary(){
         title("موسیقی خانواده","کتابخانه اختصاصی آهنگ‌ها؛ جدا از آرشیو فایل‌ها");
         if(isAdmin()){
@@ -885,28 +902,42 @@ public class MainActivity extends Activity {
             admin.addView(button("＋ افزودن موسیقی جدید",true,()->chooseFile("music_track")));
         }
         LinearLayout list=card();list.addView(text("همه موسیقی‌ها",16,fg,true));gap(list,8);
-        TextView loading=text("در حال دریافت آهنگ‌ها…",12,muted,false);list.addView(loading);
+        musicTracks=readCachedArray("music_tracks");
+        renderMusicTracks(list);
+        if(!isOnline()) return;
         async(()->{
-            String raw=api("GET","/rest/v1/family_music_tracks?select=id,storage_path,title,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."+enc(familyId)+"&order=created_at.desc&limit=200",null,null);
-            musicTracks=new JSONArray(raw);
-            runOnUiThread(()->{
-                list.removeView(loading);
-                if(musicTracks.length()==0){list.addView(text("هنوز آهنگی اضافه نشده است.",13,muted,false));return;}
-                for(int i=0;i<musicTracks.length();i++){
-                    JSONObject t=musicTracks.optJSONObject(i);if(t==null)continue;
-                    String id=t.optString("id"),name=t.optString("title","موسیقی"),path=t.optString("storage_path"),mime=t.optString("mime_type","audio/mpeg");
-                    LinearLayout item=column();item.setPadding(dp(10),dp(10),dp(10),dp(10));item.setBackground(shape(bg,15,light?Color.rgb(232,222,222):Color.rgb(61,54,43)));
-                    item.addView(text("♫  "+name,14,fg,true));gap(item,3);item.addView(text(formatSize(t.optLong("size_bytes",0))+"  •  "+mime,10,muted,false));gap(item,8);
-                    LinearLayout actions=row();actions.addView(button("پخش",true,()->playTrack(t)),new LinearLayout.LayoutParams(0,-2,1));
-                    TextView dl=button("دانلود",false,()->downloadFile(path,name,mime));LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,-2,1);dlp.setMargins(dp(5),0,0,0);actions.addView(dl,dlp);
-                    if(isAdmin()){TextView edit=button("ویرایش نام",false,()->editMusicTrack(t));LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(0,-2,1);ep.setMargins(dp(5),0,0,0);actions.addView(edit,ep);}
-                    item.addView(actions);
-                    if(isAdmin()){gap(item,7);item.addView(button("حذف از کتابخانه",false,()->deleteMusicTrack(t)));}
-                    LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.bottomMargin=dp(8);list.addView(item,ip);
-                }
-            });
+            try {
+                JSONArray fresh=new JSONArray(api("GET","/rest/v1/family_music_tracks?select=id,storage_path,title,mime_type,size_bytes,uploaded_by,created_at&family_id=eq."+enc(familyId)+"&order=created_at.desc&limit=200",null,null));
+                musicTracks=fresh;
+                saveCachedArray("music_tracks",fresh);
+                runOnUiThread(()->{if("music".equals(currentPage))renderMusicTracks(list);});
+            } catch(Exception e) {
+                runOnUiThread(()->{if("music".equals(currentPage))toast("کتابخانه ذخیره‌شده موسیقی نمایش داده می‌شود.");});
+            }
         });
     }
+
+    private void renderMusicTracks(LinearLayout list){
+        while(list.getChildCount()>2) list.removeViewAt(2);
+        if(musicTracks.length()==0){list.addView(text(isOnline()?"هنوز آهنگی اضافه نشده است.":"آهنگ ذخیره‌شده‌ای برای حالت آفلاین وجود ندارد.",13,muted,false));return;}
+        for(int i=0;i<musicTracks.length();i++){
+            JSONObject t=musicTracks.optJSONObject(i);if(t==null)continue;
+            String name=t.optString("title","موسیقی"),path=t.optString("storage_path"),mime=t.optString("mime_type","audio/mpeg");
+            LinearLayout item=column();item.setPadding(dp(10),dp(10),dp(10),dp(10));item.setBackground(shape(bg,15,light?Color.rgb(232,222,222):Color.rgb(61,54,43)));
+            item.addView(text("♫  "+name,14,fg,true));gap(item,3);item.addView(text(formatSize(t.optLong("size_bytes",0))+"  •  "+mime,10,muted,false));gap(item,8);
+            LinearLayout actions=row();actions.addView(button("پخش",true,()->playTrack(t)),new LinearLayout.LayoutParams(0,-2,1));
+            TextView dl=button("دانلود",false,()->downloadFile(path,name,mime));LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(0,-2,1);dlp.setMargins(dp(5),0,0,0);actions.addView(dl,dlp);
+            if(isAdmin()){TextView edit=button("ویرایش نام",false,()->editMusicTrack(t));LinearLayout.LayoutParams ep=new LinearLayout.LayoutParams(0,-2,1);ep.setMargins(dp(5),0,0,0);actions.addView(edit,ep);}
+            item.addView(actions);
+            gap(item,7);
+            item.addView(button(isOfflineMediaSaved(path)?"ذخیره‌شده برای آفلاین":"ذخیره برای پخش آفلاین",false,
+                ()->downloadForOffline(path,name,mime)));
+            if(isAdmin()){gap(item,7);item.addView(button("حذف از کتابخانه",false,()->deleteMusicTrack(t)));}
+            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);ip.bottomMargin=dp(8);list.addView(item,ip);
+        }
+    }
+
+
 
     private void playTrack(JSONObject t){
         activeTrackId=t.optString("id");activeMusicPath=t.optString("storage_path");activeTrackTitle=t.optString("title","موسیقی");activeTrackMime=t.optString("mime_type","audio/mpeg");
@@ -957,30 +988,43 @@ public class MainActivity extends Activity {
     private void buildMembers() {
         title("اعضای خانواده","اعضای فعال و تأییدشده");
         TextView load=text("در حال دریافت اعضا…",12,muted,false);content.addView(load);
+        cachedMembers=readCachedArray("members");
+        if(!isOnline()){
+            content.removeView(load);
+            renderCachedMembers();
+            return;
+        }
         async(() -> {
-            String raw=api("GET","/rest/v1/family_members?select=user_id,role,member_status,display_name,joined_at&family_id=eq."
-                    +enc(familyId)+"&order=joined_at.asc",null,null);
-            cachedMembers=new JSONArray(raw);
-            runOnUiThread(()->{
-                content.removeView(load);
-                if(cachedMembers.length()==0){LinearLayout c=card();c.addView(text("عضوی ثبت نشده است.",13,muted,false));return;}
-                for(int i=0;i<cachedMembers.length();i++){
-                    try{
-                        JSONObject m=cachedMembers.getJSONObject(i);
-                        String memberState=m.optString("member_status","approved");
-                        if ("blocked".equals(memberState) && !"owner".equals(role)) continue;
-                        LinearLayout c=card();
-                        String n=m.optString("display_name","عضو خانواده");
-                        c.addView(text(n,15,fg,true));gap(c,4);
-                        c.addView(text(roleLabel(m.optString("role"))+"   •   "+("blocked".equals(memberState)?"مسدود":"فعال")+"   •   "+shortId(m.optString("user_id")),11,muted,false));
-                        if("owner".equals(role) && !userId.equals(m.optString("user_id"))){
-                            gap(c,8);c.addView(button("مدیریت عضو",false,()->manageMember(m)));
-                        }
-                    }catch(Exception ignored){}
-                }
-            });
+            try {
+                cachedMembers=new JSONArray(api("GET","/rest/v1/family_members?select=user_id,role,member_status,display_name,joined_at&family_id=eq."
+                        +enc(familyId)+"&order=joined_at.asc",null,null));
+                saveCachedArray("members",cachedMembers);
+                runOnUiThread(()->{if("members".equals(currentPage)){content.removeView(load);renderCachedMembers();}});
+            } catch(Exception e) {
+                runOnUiThread(()->{if("members".equals(currentPage)){content.removeView(load);renderCachedMembers();}});
+            }
         });
     }
+
+    private void renderCachedMembers() {
+        if(cachedMembers.length()==0){LinearLayout c=card();c.addView(text("فهرست ذخیره‌شده اعضا وجود ندارد.",13,muted,false));return;}
+        for(int i=0;i<cachedMembers.length();i++){
+            try{
+                JSONObject m=cachedMembers.getJSONObject(i);
+                String memberState=m.optString("member_status","approved");
+                if ("blocked".equals(memberState) && !"owner".equals(role)) continue;
+                LinearLayout c=card();
+                String n=m.optString("display_name","عضو خانواده");
+                c.addView(text(n,15,fg,true));gap(c,4);
+                c.addView(text(roleLabel(m.optString("role"))+"   •   "+("blocked".equals(memberState)?"مسدود":"فعال")+"   •   "+shortId(m.optString("user_id")),11,muted,false));
+                if(isOnline() && "owner".equals(role) && !userId.equals(m.optString("user_id"))){
+                    gap(c,8);c.addView(button("مدیریت عضو",false,()->manageMember(m)));
+                }
+            }catch(Exception ignored){}
+        }
+    }
+
+
 
     private void buildAdmin() {
         title("پنل مدیریت","مدیریت درخواست‌ها، اعضا و فعالیت‌های خانواده");
@@ -1525,9 +1569,10 @@ public class MainActivity extends Activity {
         b.setBackground(shape(primary?accent:panel,13,primary?accent:light?Color.rgb(232,207,207):Color.rgb(70,62,47)));
         b.setOnClickListener(v->action.run());return b;
     }
-    private LinearLayout card(){
+    private LinearLayout card(){ return card(content); }
+    private LinearLayout card(LinearLayout parent){
         LinearLayout c=column();c.setPadding(dp(15),dp(14),dp(15),dp(14));c.setBackground(shape(panel,17,light?Color.rgb(235,235,239):Color.rgb(43,42,39)));
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);content.addView(c,p);return c;
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(11);parent.addView(c,p);return c;
     }
     private void title(String main,String sub){
         content.addView(text(main,23,fg,true));gap(content,4);content.addView(text(sub,12,muted,false));gap(content,17);
