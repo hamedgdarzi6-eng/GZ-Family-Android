@@ -19,6 +19,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Build;
@@ -68,6 +72,7 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService uploadWorker = Executors.newSingleThreadExecutor();
     private final int GOLD = Color.rgb(220, 184, 96);
     private final int RUBY = Color.rgb(171, 33, 54);
     private final int MUTED_DARK = Color.rgb(166, 169, 178);
@@ -151,7 +156,8 @@ public class MainActivity extends Activity {
         }
         readInviteIntent(getIntent());
         if (!accessToken.isEmpty() && !userId.isEmpty()) {
-            loadContext();
+            if (!isOnline() && restoreCachedContext()) showPage("home");
+            else loadContext();
         } else {
             showAuth();
         }
@@ -375,36 +381,120 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private boolean isOnline() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager)getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= 23) {
+                Network network = cm.getActiveNetwork();
+                if (network == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                return caps != null
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            }
+            NetworkInfo info = cm.getActiveNetworkInfo();
+            return info != null && info.isConnected();
+        } catch (Exception ignored) { return false; }
+    }
+
+    private String cacheKey(String part) { return "gz_offline_" + familyId + "_" + part; }
+
+    private void saveCachedArray(String name, JSONArray value) {
+        if (familyId == null || familyId.isEmpty() || value == null) return;
+        prefs.edit().putString(cacheKey(name), value.toString()).apply();
+    }
+
+    private JSONArray readCachedArray(String name) {
+        try { return new JSONArray(prefs.getString(cacheKey(name), "[]")); }
+        catch (Exception ignored) { return new JSONArray(); }
+    }
+
+    private void saveCachedContext() {
+        if (familyId == null || familyId.isEmpty()) return;
+        try {
+            JSONObject saved = new JSONObject()
+                .put("family_id", familyId).put("family_name", familyName)
+                .put("role", role).put("member_status", memberStatus)
+                .put("invite_code", inviteCode).put("music_path", musicPath)
+                .put("family_logo_path", familyLogoPath).put("welcome_image_path", welcomeImagePath)
+                .put("welcome_message", welcomeMessage).put("announcement", announcement)
+                .put("display_name", displayName);
+            prefs.edit().putString(cacheKey("context"), saved.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private boolean restoreCachedContext() {
+        try {
+            String savedText = prefs.getString(cacheKey("context"), "");
+            if (savedText.isEmpty()) return false;
+            JSONObject saved = new JSONObject(savedText);
+            String savedFamilyId = saved.optString("family_id", "");
+            if (savedFamilyId.isEmpty()) return false;
+            familyId = savedFamilyId;
+            familyName = saved.optString("family_name", "GZ Family");
+            role = saved.optString("role", "member");
+            memberStatus = saved.optString("member_status", "approved");
+            inviteCode = saved.optString("invite_code", "");
+            musicPath = saved.optString("music_path", "");
+            familyLogoPath = saved.optString("family_logo_path", "");
+            welcomeImagePath = saved.optString("welcome_image_path", "");
+            welcomeMessage = saved.optString("welcome_message", "به خانواده خوش آمدید");
+            announcement = saved.optString("announcement", "");
+            displayName = saved.optString("display_name", displayName);
+            cachedFiles = readCachedArray("files");
+            cachedMembers = readCachedArray("members");
+            cachedRequests = readCachedArray("requests");
+            musicTracks = readCachedArray("music_tracks");
+            return "approved".equals(memberStatus) || memberStatus.isEmpty();
+        } catch (Exception ignored) { return false; }
+    }
+
     private void loadContext() {
         async(() -> {
-            String raw = api("GET","/rest/v1/family_members?select=family_id,role,member_status,display_name&user_id=eq."
-                    + enc(userId) + "&limit=1",null,null);
-            JSONArray rows = new JSONArray(raw);
-            if (rows.length() > 0) {
-                JSONObject m = rows.getJSONObject(0);
-                familyId = m.optString("family_id");
-                role = m.optString("role","member");
-                memberStatus = m.optString("member_status","approved");
-                if (!m.optString("display_name").isEmpty()) displayName = m.optString("display_name");
-                if ("blocked".equals(memberStatus)) {
-                    runOnUiThread(() -> showBlocked());
-                    return;
+            try {
+                String raw = api("GET","/rest/v1/family_members?select=family_id,role,member_status,display_name&user_id=eq."
+                        + enc(userId) + "&limit=1",null,null);
+                JSONArray rows = new JSONArray(raw);
+                if (rows.length() > 0) {
+                    JSONObject m = rows.getJSONObject(0);
+                    familyId = m.optString("family_id");
+                    role = m.optString("role","member");
+                    memberStatus = m.optString("member_status","approved");
+                    if (!m.optString("display_name").isEmpty()) displayName = m.optString("display_name");
+                    if ("blocked".equals(memberStatus)) {
+                        runOnUiThread(() -> showBlocked());
+                        return;
+                    }
+                    if ("approved".equals(memberStatus)) {
+                        loadFamilyDetails();
+                        saveCachedContext();
+                        if (isOnline()) recordVisit();
+                        if (isOnline()) startNotificationPolling();
+                        runOnUiThread(() -> showPage("home"));
+                        return;
+                    }
                 }
-                if ("approved".equals(memberStatus)) {
-                    loadFamilyDetails();
-                    recordVisit();
-                    startNotificationPolling();
-                    runOnUiThread(() -> showPage("home"));
-                    return;
+                String requests = api("GET","/rest/v1/family_join_requests?select=id,status,family_id&user_id=eq."
+                        + enc(userId) + "&order=created_at.desc&limit=1",null,null);
+                JSONArray pending = new JSONArray(requests);
+                cachedRequests = pending;
+                saveCachedArray("requests", pending);
+                if (pending.length() > 0 && "pending".equals(pending.getJSONObject(0).optString("status"))) {
+                    runOnUiThread(() -> showPending());
+                } else {
+                    runOnUiThread(() -> showSetup());
                 }
-            }
-            String requests = api("GET","/rest/v1/family_join_requests?select=id,status,family_id&user_id=eq."
-                    + enc(userId) + "&order=created_at.desc&limit=1",null,null);
-            JSONArray pending = new JSONArray(requests);
-            if (pending.length() > 0 && "pending".equals(pending.getJSONObject(0).optString("status"))) {
-                runOnUiThread(() -> showPending());
-            } else {
-                runOnUiThread(() -> showSetup());
+            } catch (Exception e) {
+                if (restoreCachedContext()) {
+                    runOnUiThread(() -> {
+                        showPage("home");
+                        toast("اینترنت در دسترس نیست؛ اطلاعات ذخیره‌شده نمایش داده می‌شود.");
+                    });
+                } else {
+                    throw e;
+                }
             }
         });
     }
@@ -431,9 +521,11 @@ public class MainActivity extends Activity {
             if ("null".equals(familyLogoPath)) familyLogoPath="";
             if ("null".equals(welcomeImagePath)) welcomeImagePath="";
         }
+        saveCachedContext();
     }
 
     private void recordVisit() {
+        if (!isOnline()) return;
         async(() -> {
             String visit = UUID.randomUUID().toString();
             JSONObject event = new JSONObject().put("family_id",familyId).put("user_id",userId)
@@ -599,6 +691,10 @@ public class MainActivity extends Activity {
         header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         header.addView(button(light?"تیره":"روشن",false,()->{light=!light;prefs.edit().putBoolean("light_theme",light).apply();showPage(currentPage);}));
         root.addView(header);
+        TextView connectionState = text(isOnline() ? "● آنلاین" : "● آفلاین • اطلاعات ذخیره‌شده",
+                10, isOnline() ? accent : muted, true);
+        connectionState.setPadding(dp(16), dp(2), dp(16), dp(5));
+        root.addView(connectionState);
         if(uploadInProgress){
             uploadPanel=column();uploadPanel.setPadding(dp(14),dp(10),dp(14),dp(10));
             uploadPanel.setBackground(shape(panel,15,accent));
@@ -1177,6 +1273,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshFamilySettings() {
+        if (!isOnline()) return;
         async(() -> {
             String raw=api("GET","/rest/v1/family_settings?select=welcome_message,announcement_text,background_music_path,family_logo_path,welcome_image_path&family_id=eq."
                 +enc(familyId)+"&limit=1",null,null);
@@ -1192,6 +1289,7 @@ public class MainActivity extends Activity {
                 welcomeImagePath=v.optString("welcome_image_path","");
                 if("null".equals(familyLogoPath))familyLogoPath="";
                 if("null".equals(welcomeImagePath))welcomeImagePath="";
+                saveCachedContext();
                 if(musicEnabled&&!oldMusic.equals(musicPath)){
                     stopMusicPlayerOnly();
                     if(!musicPath.isEmpty())startMusic();
@@ -1297,6 +1395,7 @@ public class MainActivity extends Activity {
     private final Runnable noticeRunnable = new Runnable() {
         @Override public void run() {
             if (familyId.isEmpty() || accessToken.isEmpty()) return;
+            if (!isOnline()) { noticeHandler.postDelayed(this, 60000); return; }
             async(() -> {
                 synchronized (FamilyNotificationWorker.class) {
                 lastNoticeId = prefs.getString("last_notice_id", lastNoticeId);
@@ -1334,6 +1433,7 @@ public class MainActivity extends Activity {
     };
 
     private void startNotificationPolling() {
+        if (!isOnline()) { noticeHandler.removeCallbacks(noticeRunnable); return; }
         if (!familyId.isEmpty()) {
             noticeHandler.removeCallbacks(noticeRunnable);
             noticeHandler.postDelayed(noticeRunnable, 12000);
@@ -1440,6 +1540,6 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy(){
-        stopMusic();if(recordAnimator!=null)recordAnimator.cancel();worker.shutdownNow();super.onDestroy();
+        stopMusic();if(recordAnimator!=null)recordAnimator.cancel();worker.shutdownNow();uploadWorker.shutdownNow();super.onDestroy();
     }
 }
